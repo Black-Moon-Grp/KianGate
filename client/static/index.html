@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KianGate Client</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen p-6" x-data="clientApp()" x-init="init()">
+  <div class="max-w-5xl mx-auto space-y-6">
+    <header class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+      <div>
+        <h1 class="text-2xl font-bold text-white">KianGate Client</h1>
+        <p class="text-xs text-slate-400">Test server exits from your connection, pick the fastest, and bypass Iran traffic directly</p>
+      </div>
+      <div class="text-right text-xs">
+        <span class="px-2.5 py-1 rounded-full font-medium"
+              :class="status.connected ? 'bg-emerald-900/60 text-emerald-300 border border-emerald-700' : 'bg-slate-800 text-slate-400'"
+              x-text="status.connected ? 'Connected: ' + status.active_exit_name : 'Disconnected'"></span>
+        <div class="text-slate-400 mt-1 font-mono" x-show="status.connected">
+          SOCKS5: <span x-text="status.socks_proxy"></span> &middot; HTTP: <span x-text="status.http_proxy"></span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Server Connection -->
+    <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Server URL</label>
+        <input type="url" x-model="serverUrl" placeholder="http://SERVER_IP:8080" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white" />
+      </div>
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Client Token (UUID)</label>
+        <input type="text" x-model="clientUuid" placeholder="Paste your UUID" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm font-mono text-white" />
+      </div>
+      <button @click="fetchPortal()" class="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 rounded-lg text-sm font-medium text-white h-[38px]">Fetch Exits</button>
+    </div>
+
+    <!-- Account Info -->
+    <div x-show="portal" class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="text-xs text-slate-400">Account</div>
+        <div class="text-lg font-bold text-white mt-1" x-text="portal?.username"></div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="text-xs text-slate-400">Used / Quota</div>
+        <div class="text-sm font-mono text-white mt-1">
+          <span x-text="portal?.used_mb"></span> MB / <span x-text="portal?.quota_mb > 0 ? portal?.quota_mb + ' MB' : 'Unlimited'"></span>
+        </div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="text-xs text-slate-400">Remaining</div>
+        <div class="text-sm font-mono text-emerald-300 mt-1" x-text="portal?.remaining_mb !== null ? portal?.remaining_mb + ' MB' : 'Unlimited'"></div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="text-xs text-slate-400">Iran Direct Bypass</div>
+        <div class="text-sm font-semibold text-emerald-400 mt-1">Enabled (.ir &amp; Iran IPs)</div>
+      </div>
+    </div>
+
+    <!-- Controls & Exits Table -->
+    <div x-show="exits.length > 0" class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+      <div class="flex flex-wrap gap-2 justify-between items-center">
+        <h2 class="text-base font-semibold text-white">Available Server Exits (<span x-text="exits.length"></span>)</h2>
+        <div class="flex gap-2">
+          <button @click="testAll(false)" :disabled="testing" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 rounded-lg text-xs text-white">
+            <span x-text="testing ? 'Testing...' : 'Test Ping'"></span>
+          </button>
+          <button @click="testAll(true)" :disabled="testing" class="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 rounded-lg text-xs text-white">
+            Test Ping + Speed
+          </button>
+          <button @click="connectBest()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 rounded-lg text-xs text-white">Auto-Connect Best</button>
+          <button x-show="status.connected" @click="disconnect()" class="px-3 py-1.5 bg-red-800 hover:bg-red-700 rounded-lg text-xs text-white">Disconnect</button>
+        </div>
+      </div>
+
+      <table class="w-full text-left text-sm">
+        <thead class="bg-slate-950/60 text-slate-400 text-xs uppercase">
+          <tr>
+            <th class="px-3 py-2.5">Exit</th>
+            <th class="px-3 py-2.5">Protocol</th>
+            <th class="px-3 py-2.5">Port</th>
+            <th class="px-3 py-2.5">Client Ping</th>
+            <th class="px-3 py-2.5">Speed</th>
+            <th class="px-3 py-2.5 text-right">Action</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800">
+          <template x-for="ex in exits" :key="ex.id">
+            <tr>
+              <td class="px-3 py-2.5 font-medium text-white" x-text="ex.name"></td>
+              <td class="px-3 py-2.5 uppercase text-xs font-mono text-slate-400" x-text="ex.protocol"></td>
+              <td class="px-3 py-2.5 font-mono text-xs" x-text="ex.exit_port"></td>
+              <td class="px-3 py-2.5 font-mono text-xs" :class="ex.alive ? 'text-emerald-400' : (ex.alive === false ? 'text-red-400' : 'text-slate-500')"
+                  x-text="ex.latency_ms ? ex.latency_ms + ' ms' : (ex.alive === false ? 'Failed' : '-')"></td>
+              <td class="px-3 py-2.5 font-mono text-xs" x-text="ex.speed_mbps ? ex.speed_mbps + ' Mbps' : '-'"></td>
+              <td class="px-3 py-2.5 text-right">
+                <button @click="connect(ex)" class="px-3 py-1 rounded text-xs text-white"
+                        :class="status.active_exit_id === ex.id ? 'bg-emerald-600' : 'bg-indigo-600 hover:bg-indigo-500'"
+                        x-text="status.active_exit_id === ex.id ? 'Connected' : 'Connect'"></button>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    function clientApp() {
+      return {
+        serverUrl: localStorage.getItem('kg_server') || '',
+        clientUuid: localStorage.getItem('kg_uuid') || '',
+        portal: null,
+        exits: [],
+        testing: false,
+        status: { connected: false, active_exit_id: null, active_exit_name: '', socks_proxy: '', http_proxy: '' },
+
+        async init() {
+          await this.loadStatus();
+          if (this.serverUrl && this.clientUuid) await this.fetchPortal();
+          setInterval(() => this.loadStatus(), 4000);
+        },
+
+        async loadStatus() {
+          this.status = await (await fetch('/api/status')).json();
+        },
+
+        async fetchPortal() {
+          localStorage.setItem('kg_server', this.serverUrl);
+          localStorage.setItem('kg_uuid', this.clientUuid);
+          const res = await fetch('/api/fetch-portal', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ server_url: this.serverUrl, client_uuid: this.clientUuid }),
+          });
+          if (!res.ok) { alert('Failed to fetch portal'); return; }
+          this.portal = await res.json();
+          this.exits = this.portal.exits.map(e => ({ ...e, alive: null, latency_ms: null, speed_mbps: null }));
+        },
+
+        async testAll(measureSpeed) {
+          this.testing = true;
+          try {
+            const res = await (await fetch('/api/test-exits', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ exits: this.exits, client_uuid: this.clientUuid, measure_speed: measureSpeed }),
+            })).json();
+            const map = Object.fromEntries(res.results.map(r => [r.id, r]));
+            this.exits = this.exits.map(e => ({ ...e, ...(map[e.id] || {}) }))
+              .sort((a, b) => (a.latency_ms ?? 999999) - (b.latency_ms ?? 999999));
+          } finally { this.testing = false; }
+        },
+
+        async connect(ex) {
+          await fetch('/api/connect', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ exit: ex, client_uuid: this.clientUuid }),
+          });
+          await this.loadStatus();
+        },
+
+        async connectBest() {
+          if (!this.exits.some(e => e.alive)) await this.testAll(false);
+          const best = this.exits.find(e => e.alive);
+          if (best) await this.connect(best);
+        },
+
+        async disconnect() {
+          await fetch('/api/disconnect', { method: 'POST' });
+          await this.loadStatus();
+        },
+      };
+    }
+  </script>
+</body>
+</html>

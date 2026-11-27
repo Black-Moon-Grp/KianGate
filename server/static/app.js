@@ -1,0 +1,141 @@
+function app() {
+  return {
+    token: localStorage.getItem('kiangate_token') || '',
+    tab: 'exits',
+    toast: { show: false, message: '', type: 'success' },
+    loginForm: { username: 'admin', password: '' },
+    overview: { xray_running: false, public_host: '', total_exits: 0, enabled_exits: 0, total_clients: 0, active_clients: 0, total_traffic_bytes: 0 },
+    exits: [],
+    clients: [],
+    importForm: { subscription_url: '', links_text: '' },
+    clientForm: { username: '', quota_mb: 0, expires_in_days: 30 },
+    settingsForm: { public_host: '' },
+    pwForm: { current_password: '', new_password: '' },
+    modal: { open: false, username: '', uuid: '', subUrl: '', qrUrl: '' },
+
+    init() {
+      if (this.token) this.refreshAll();
+      setInterval(() => { if (this.token) { this.loadOverview(); this.loadClients(); } }, 10000);
+    },
+
+    notify(message, type = 'success') {
+      this.toast = { show: true, message, type };
+      setTimeout(() => { this.toast.show = false; }, 3500);
+    },
+
+    async api(path, opts = {}) {
+      const headers = opts.headers || {};
+      if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
+      if (opts.body) headers['Content-Type'] = 'application/json';
+      const res = await fetch(path, { ...opts, headers });
+      if (res.status === 401) { this.logout(); throw new Error('Session expired'); }
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: res.statusText }));
+        let msg = 'Request failed';
+        if (Array.isArray(err.detail)) msg = err.detail.map(e => `${(e.loc || []).slice(-1)[0]}: ${e.msg}`).join(', ');
+        else if (typeof err.detail === 'string') msg = err.detail;
+        throw new Error(msg);
+      }
+      return res;
+    },
+
+    async login() {
+      try {
+        const data = await (await fetch('/api/auth/login', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this.loginForm),
+        })).json();
+        if (!data.access_token) throw new Error(data.detail || 'Login failed');
+        this.token = data.access_token;
+        localStorage.setItem('kiangate_token', this.token);
+        this.loginForm.password = '';
+        await this.refreshAll();
+      } catch (e) { this.notify(e.message, 'error'); }
+    },
+
+    logout() { this.token = ''; localStorage.removeItem('kiangate_token'); },
+
+    async refreshAll() {
+      await Promise.all([this.loadOverview(true), this.loadExits(), this.loadClients()]);
+    },
+
+    async loadOverview(sync = false) {
+      try {
+        this.overview = await (await this.api('/api/system/overview')).json();
+        if (sync) this.settingsForm.public_host = this.overview.public_host;
+      } catch {}
+    },
+
+    async loadExits() { try { this.exits = await (await this.api('/api/exits')).json(); } catch {} },
+    async loadClients() { try { this.clients = await (await this.api('/api/clients')).json(); } catch {} },
+
+    async importExits() {
+      try {
+        const res = await (await this.api('/api/exits/import', { method: 'POST', body: JSON.stringify(this.importForm) })).json();
+        this.importForm = { subscription_url: '', links_text: '' };
+        this.notify(`Imported ${res.imported} exits (${res.skipped_duplicates} duplicates)`);
+        await this.refreshAll();
+      } catch (e) { this.notify(e.message, 'error'); }
+    },
+
+    async toggleExit(id) {
+      try { await this.api(`/api/exits/${id}/toggle`, { method: 'PATCH' }); await this.refreshAll(); }
+      catch (e) { this.notify(e.message, 'error'); }
+    },
+
+    async deleteExit(id) {
+      try { await this.api(`/api/exits/${id}`, { method: 'DELETE' }); await this.refreshAll(); }
+      catch (e) { this.notify(e.message, 'error'); }
+    },
+
+    async createClient() {
+      try {
+        const payload = {
+          username: (this.clientForm.username || '').trim(),
+          quota_mb: Number(this.clientForm.quota_mb) || 0,
+          expires_in_days: this.clientForm.expires_in_days ? Number(this.clientForm.expires_in_days) : null,
+        };
+        await this.api('/api/clients', { method: 'POST', body: JSON.stringify(payload) });
+        this.clientForm.username = '';
+        this.notify('Client created & synced to all exits');
+        await this.refreshAll();
+      } catch (e) { this.notify(e.message, 'error'); }
+    },
+
+    async toggleClient(c) {
+      try { await this.api(`/api/clients/${c.id}`, { method: 'PATCH', body: JSON.stringify({ enabled: !c.enabled }) }); await this.loadClients(); }
+      catch (e) { this.notify(e.message, 'error'); }
+    },
+
+    async resetTraffic(id) {
+      try { await this.api(`/api/clients/${id}`, { method: 'PATCH', body: JSON.stringify({ reset_traffic: true, enabled: true }) }); this.notify('Traffic reset'); await this.loadClients(); }
+      catch (e) { this.notify(e.message, 'error'); }
+    },
+
+    async deleteClient(id) {
+      try { await this.api(`/api/clients/${id}`, { method: 'DELETE' }); await this.refreshAll(); }
+      catch (e) { this.notify(e.message, 'error'); }
+    },
+
+    async openClientModal(c) {
+      const subUrl = `${window.location.origin}/sub/${c.uuid}`;
+      if (this.modal.qrUrl) URL.revokeObjectURL(this.modal.qrUrl);
+      const blob = await (await this.api(`/api/clients/${c.id}/qr`)).blob();
+      this.modal = { open: true, username: c.username, uuid: c.uuid, subUrl, qrUrl: URL.createObjectURL(blob) };
+    },
+
+    copy(text) { navigator.clipboard.writeText(text || ''); this.notify('Copied'); },
+
+    async saveSettings() {
+      try { await this.api('/api/system/settings', { method: 'PATCH', body: JSON.stringify(this.settingsForm) }); this.notify('Saved'); await this.loadOverview(); }
+      catch (e) { this.notify(e.message, 'error'); }
+    },
+
+    async changePassword() {
+      try { await this.api('/api/auth/change-password', { method: 'POST', body: JSON.stringify(this.pwForm) }); this.pwForm = { current_password: '', new_password: '' }; this.notify('Password updated'); }
+      catch (e) { this.notify(e.message, 'error'); }
+    },
+
+    formatMB(bytes) { return `${((bytes || 0) / (1024 * 1024)).toFixed(2)} MB`; },
+    formatTime(iso) { try { return new Date(iso).toLocaleString(); } catch { return iso; } },
+  };
+}

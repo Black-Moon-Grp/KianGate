@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KianGate — Multi-Exit Xray Gateway</title>
+  <link rel="icon" type="image/jpeg" href="/static/logo.jpg" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+  <style>[x-cloak] { display: none !important; }</style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen antialiased" x-data="app()" x-init="init()">
+
+  <div x-show="toast.show" x-cloak x-transition
+       class="fixed top-4 right-4 z-50 px-4 py-3 rounded-lg shadow-lg border text-sm font-medium"
+       :class="toast.type === 'error' ? 'bg-red-950/95 border-red-700 text-red-200' : 'bg-emerald-950/95 border-emerald-700 text-emerald-200'">
+    <span x-text="toast.message"></span>
+  </div>
+
+  <!-- Login -->
+  <div x-show="!token" x-cloak class="min-h-screen flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-8 shadow-2xl">
+      <div class="text-center mb-6">
+        <img src="/static/logo.jpg" alt="KianGate" class="w-20 h-20 mx-auto rounded-2xl border border-slate-700 mb-3 object-cover" />
+        <h1 class="text-2xl font-bold text-white">KianGate</h1>
+        <p class="text-slate-400 text-sm mt-1">Multi-Exit Xray Relay &amp; Client Gateway</p>
+      </div>
+      <form @submit.prevent="login()" class="space-y-4">
+        <div>
+          <label class="block text-sm text-slate-300 mb-1">Username</label>
+          <input type="text" x-model="loginForm.username" required class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-lg text-white" />
+        </div>
+        <div>
+          <label class="block text-sm text-slate-300 mb-1">Password</label>
+          <input type="password" x-model="loginForm.password" required class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-lg text-white" />
+        </div>
+        <button type="submit" class="w-full py-2.5 bg-cyan-600 hover:bg-cyan-500 rounded-lg font-medium text-white">Sign In</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Dashboard -->
+  <div x-show="token" x-cloak class="max-w-7xl mx-auto px-4 sm:px-6 py-6">
+    <header class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-6 border-b border-slate-800">
+      <div class="flex items-center gap-3.5">
+        <img src="/static/logo.jpg" alt="KianGate" class="w-11 h-11 rounded-xl border border-slate-700 object-cover" />
+        <div>
+          <h1 class="text-2xl font-bold text-white flex items-center gap-2">
+            <span>KianGate</span>
+            <span class="text-xs px-2 py-0.5 rounded-full font-medium"
+                  :class="overview.xray_running ? 'bg-emerald-900/60 text-emerald-300 border border-emerald-700' : 'bg-red-900/60 text-red-300 border border-red-700'"
+                  x-text="overview.xray_running ? 'Xray Online' : 'Xray Offline'"></span>
+          </h1>
+          <p class="text-xs text-slate-400 mt-1">
+            Public Host: <span class="font-mono text-slate-200" x-text="overview.public_host || 'Not set'"></span>
+            &middot; Iran Direct Bypass Active
+          </p>
+        </div>
+      </div>
+      <button @click="logout()" class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 rounded-lg text-sm text-slate-300">Logout</button>
+    </header>
+
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 my-6">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="text-xs text-slate-400 uppercase">Active Server Exits</div>
+        <div class="text-2xl font-bold text-white mt-1"><span x-text="overview.enabled_exits"></span> <span class="text-sm text-slate-500 font-normal">/ <span x-text="overview.total_exits"></span></span></div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="text-xs text-slate-400 uppercase">Active Clients</div>
+        <div class="text-2xl font-bold text-white mt-1"><span x-text="overview.active_clients"></span> <span class="text-sm text-slate-500 font-normal">/ <span x-text="overview.total_clients"></span></span></div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="text-xs text-slate-400 uppercase">Total Traffic</div>
+        <div class="text-2xl font-bold text-white mt-1" x-text="formatMB(overview.total_traffic_bytes)"></div>
+      </div>
+    </div>
+
+    <nav class="flex gap-2 border-b border-slate-800 pb-3 mb-6">
+      <template x-for="t in ['exits', 'clients', 'settings']" :key="t">
+        <button @click="tab = t" class="px-4 py-2 rounded-lg text-sm font-medium capitalize"
+                :class="tab === t ? 'bg-cyan-600 text-white' : 'bg-slate-900 text-slate-400 hover:text-white'"
+                x-text="t === 'exits' ? 'V2Ray Exits' : t"></button>
+      </template>
+    </nav>
+
+    <!-- EXITS TAB -->
+    <section x-show="tab === 'exits'" class="space-y-6">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
+        <h2 class="text-base font-semibold text-white">Import V2Ray Configs (All Enabled Configs Run Simultaneously for Clients)</h2>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Subscription URL (Optional)</label>
+          <input type="url" x-model="importForm.subscription_url" placeholder="https://..." class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">V2Ray Links (vless://, vmess://, trojan://, ss:// — one per line)</label>
+          <textarea x-model="importForm.links_text" rows="4" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm font-mono text-white"></textarea>
+        </div>
+        <button @click="importExits()" class="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 rounded-lg text-sm font-medium text-white">Import &amp; Mount Exits</button>
+      </div>
+
+      <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto">
+        <table class="w-full text-left text-sm">
+          <thead class="bg-slate-950/60 text-slate-400 text-xs uppercase">
+            <tr>
+              <th class="px-4 py-3">Status</th>
+              <th class="px-4 py-3">Exit Name</th>
+              <th class="px-4 py-3">Protocol</th>
+              <th class="px-4 py-3">Upstream</th>
+              <th class="px-4 py-3">Client Port</th>
+              <th class="px-4 py-3 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-800">
+            <template x-for="e in exits" :key="e.id">
+              <tr class="hover:bg-slate-800/30">
+                <td class="px-4 py-3">
+                  <span x-show="e.enabled" class="px-2 py-0.5 text-xs rounded-full bg-emerald-900/60 text-emerald-300">Mounted</span>
+                  <span x-show="!e.enabled" class="px-2 py-0.5 text-xs rounded-full bg-slate-800 text-slate-400">Disabled</span>
+                </td>
+                <td class="px-4 py-3 font-medium text-white" x-text="e.name"></td>
+                <td class="px-4 py-3 uppercase text-xs font-mono text-slate-300" x-text="e.protocol"></td>
+                <td class="px-4 py-3 font-mono text-xs text-slate-400" x-text="e.address + ':' + e.port"></td>
+                <td class="px-4 py-3 font-mono text-xs text-cyan-300" x-text="e.exit_port"></td>
+                <td class="px-4 py-3 text-right space-x-1">
+                  <button @click="toggleExit(e.id)" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-xs" x-text="e.enabled ? 'Disable' : 'Enable'"></button>
+                  <button @click="deleteExit(e.id)" class="px-2.5 py-1 bg-red-900/50 hover:bg-red-800 rounded text-xs text-red-200">Del</button>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- CLIENTS TAB -->
+    <section x-show="tab === 'clients'" class="space-y-6">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <h2 class="text-base font-semibold text-white mb-4">Create Client Account</h2>
+        <div class="grid grid-cols-1 sm:grid-cols-4 gap-4 items-end">
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Username</label>
+            <input type="text" x-model="clientForm.username" placeholder="e.g. reza_pc" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Data Quota (MB, 0 = Unlimited)</label>
+            <input type="number" min="0" step="100" x-model.number="clientForm.quota_mb" placeholder="0" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Validity (Days)</label>
+            <input type="number" min="1" x-model.number="clientForm.expires_in_days" placeholder="30 (optional)" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white" />
+          </div>
+          <button @click="createClient()" class="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 rounded-lg text-sm font-medium text-white h-[38px]">Create Client</button>
+        </div>
+      </div>
+
+      <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto">
+        <table class="w-full text-left text-sm">
+          <thead class="bg-slate-950/60 text-slate-400 text-xs uppercase">
+            <tr>
+              <th class="px-4 py-3">Username</th>
+              <th class="px-4 py-3">Status</th>
+              <th class="px-4 py-3">Used / Quota (MB)</th>
+              <th class="px-4 py-3">Expires</th>
+              <th class="px-4 py-3 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-800">
+            <template x-for="c in clients" :key="c.id">
+              <tr class="hover:bg-slate-800/30">
+                <td class="px-4 py-3 font-medium text-white" x-text="c.username"></td>
+                <td class="px-4 py-3">
+                  <span x-show="c.enabled" class="px-2 py-0.5 text-xs rounded-full bg-emerald-900/60 text-emerald-300">Active</span>
+                  <span x-show="!c.enabled" class="px-2 py-0.5 text-xs rounded-full bg-red-900/50 text-red-300" x-text="c.revoked_reason || 'Disabled'"></span>
+                </td>
+                <td class="px-4 py-3 font-mono text-xs">
+                  <span x-text="formatMB(c.total_used_bytes)"></span> / <span x-text="c.quota_bytes > 0 ? formatMB(c.quota_bytes) : 'Unlimited'"></span>
+                </td>
+                <td class="px-4 py-3 text-xs text-slate-400" x-text="c.expires_at ? formatTime(c.expires_at) : 'Never'"></td>
+                <td class="px-4 py-3 text-right space-x-1">
+                  <button @click="openClientModal(c)" class="px-2.5 py-1 bg-cyan-600 hover:bg-cyan-500 rounded text-xs text-white">Connect / QR</button>
+                  <button @click="resetTraffic(c.id)" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-xs">Reset</button>
+                  <button @click="toggleClient(c)" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-xs" x-text="c.enabled ? 'Disable' : 'Enable'"></button>
+                  <button @click="deleteClient(c.id)" class="px-2.5 py-1 bg-red-900/50 hover:bg-red-800 rounded text-xs text-red-200">Del</button>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- SETTINGS TAB -->
+    <section x-show="tab === 'settings'" class="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
+        <h2 class="text-base font-semibold text-white">Server Address</h2>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Public VPS IP / Domain</label>
+          <input type="text" x-model="settingsForm.public_host" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm font-mono text-white" />
+        </div>
+        <button @click="saveSettings()" class="w-full py-2 bg-cyan-600 hover:bg-cyan-500 rounded-lg text-sm font-medium text-white">Save Host</button>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
+        <h2 class="text-base font-semibold text-white">Change Admin Password</h2>
+        <input type="password" x-model="pwForm.current_password" placeholder="Current Password" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white" />
+        <input type="password" x-model="pwForm.new_password" placeholder="New Password" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white" />
+        <button @click="changePassword()" class="w-full py-2 bg-emerald-600 hover:bg-emerald-500 rounded-lg text-sm font-medium text-white">Update Password</button>
+      </div>
+    </section>
+
+    <!-- Client Connect Modal -->
+    <div x-show="modal.open" x-cloak class="fixed inset-0 z-40 bg-black/70 flex items-center justify-center p-4">
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 space-y-4">
+        <div class="flex justify-between items-center">
+          <h3 class="text-lg font-semibold text-white">Connect: <span x-text="modal.username"></span></h3>
+          <button @click="modal.open = false" class="text-slate-400 hover:text-white">&times;</button>
+        </div>
+        <div class="flex justify-center bg-white p-3 rounded-xl">
+          <img :src="modal.qrUrl" alt="Subscription QR" class="w-44 h-44" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Subscription URL (for v2rayNG / v2rayN / Streisand)</label>
+          <div class="flex gap-2">
+            <input type="text" readonly :value="modal.subUrl" class="flex-1 px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs font-mono text-slate-200" />
+            <button @click="copy(modal.subUrl)" class="px-3 py-2 bg-cyan-600 rounded-lg text-xs text-white">Copy</button>
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">KianGate Client Token (UUID)</label>
+          <div class="flex gap-2">
+            <input type="text" readonly :value="modal.uuid" class="flex-1 px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs font-mono text-slate-200" />
+            <button @click="copy(modal.uuid)" class="px-3 py-2 bg-slate-700 rounded-lg text-xs text-white">Copy</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

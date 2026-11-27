@@ -1,0 +1,17 @@
+[Unit]
+Description=KianGate Multi-Exit Xray Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/kiangate
+EnvironmentFile=/opt/kiangate/.env
+ExecStart=/opt/kiangate/venv/bin/uvicorn server.main:app --host 0.0.0.0 --port 8080 --workers 1
+Restart=always
+RestartSec=5
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target
