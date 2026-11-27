@@ -94,9 +94,12 @@ function app() {
           quota_mb: Number(this.clientForm.quota_mb) || 0,
           expires_in_days: this.clientForm.expires_in_days ? Number(this.clientForm.expires_in_days) : null,
         };
-        await this.api('/api/clients', { method: 'POST', body: JSON.stringify(payload) });
+        const created = await (await this.api('/api/clients', { method: 'POST', body: JSON.stringify(payload) })).json();
         this.clientForm.username = '';
         this.notify('Client created & synced to all exits');
+        if (created.client_token) {
+          this.modal = { open: true, username: created.username, uuid: created.client_token };
+        }
         await this.refreshAll();
       } catch (e) { this.notify(e.message, 'error'); }
     },
@@ -116,11 +119,11 @@ function app() {
       catch (e) { this.notify(e.message, 'error'); }
     },
 
-    async openClientModal(c) {
-      const subUrl = `${window.location.origin}/sub/${c.uuid}`;
-      if (this.modal.qrUrl) URL.revokeObjectURL(this.modal.qrUrl);
-      const blob = await (await this.api(`/api/clients/${c.id}/qr`)).blob();
-      this.modal = { open: true, username: c.username, uuid: c.uuid, subUrl, qrUrl: URL.createObjectURL(blob) };
+    async regenerateToken(c) {
+      try {
+        const res = await (await this.api(`/api/clients/${c.id}/regenerate-token`, { method: 'POST' })).json();
+        this.modal = { open: true, username: res.username, uuid: res.client_token };
+      } catch (e) { this.notify(e.message, 'error'); }
     },
 
     copy(text) { navigator.clipboard.writeText(text || ''); this.notify('Copied'); },

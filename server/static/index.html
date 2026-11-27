@@ -7,7 +7,15 @@
   <link rel="icon" type="image/jpeg" href="/static/logo.jpg" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
-  <style>[x-cloak] { display: none !important; }</style>
+  <style>
+    [x-cloak] { display: none !important; }
+    table th { position: relative; user-select: none; }
+    .col-resizer {
+      position: absolute; top: 0; right: 0; width: 6px; height: 100%;
+      cursor: col-resize; user-select: none; z-index: 10;
+    }
+    .col-resizer:hover, .col-resizer.resizing { background: rgba(6, 182, 212, 0.6); }
+  </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen antialiased" x-data="app()" x-init="init()">
 
@@ -177,7 +185,7 @@
                 </td>
                 <td class="px-4 py-3 text-xs text-slate-400" x-text="c.expires_at ? formatTime(c.expires_at) : 'Never'"></td>
                 <td class="px-4 py-3 text-right space-x-1">
-                  <button @click="openClientModal(c)" class="px-2.5 py-1 bg-cyan-600 hover:bg-cyan-500 rounded text-xs text-white">Connect / QR</button>
+                  <button @click="regenerateToken(c)" class="px-2.5 py-1 bg-cyan-600 hover:bg-cyan-500 rounded text-xs text-white">New Token</button>
                   <button @click="resetTraffic(c.id)" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-xs">Reset</button>
                   <button @click="toggleClient(c)" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-xs" x-text="c.enabled ? 'Disable' : 'Enable'"></button>
                   <button @click="deleteClient(c.id)" class="px-2.5 py-1 bg-red-900/50 hover:bg-red-800 rounded text-xs text-red-200">Del</button>
@@ -211,29 +219,53 @@
     <div x-show="modal.open" x-cloak class="fixed inset-0 z-40 bg-black/70 flex items-center justify-center p-4">
       <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 space-y-4">
         <div class="flex justify-between items-center">
-          <h3 class="text-lg font-semibold text-white">Connect: <span x-text="modal.username"></span></h3>
+          <h3 class="text-lg font-semibold text-white">KianGate Client Access: <span x-text="modal.username"></span></h3>
           <button @click="modal.open = false" class="text-slate-400 hover:text-white">&times;</button>
         </div>
-        <div class="flex justify-center bg-white p-3 rounded-xl">
-          <img :src="modal.qrUrl" alt="Subscription QR" class="w-44 h-44" />
-        </div>
+        <p class="text-xs text-slate-400">
+          This one-way hashed token is shown <strong>only once</strong> and cannot be recovered from the server. Give it to the user for the <strong>KianGate Client App</strong>. Direct V2Ray app access is disabled.
+        </p>
         <div>
-          <label class="block text-xs text-slate-400 mb-1">Subscription URL (for v2rayNG / v2rayN / Streisand)</label>
-          <div class="flex gap-2">
-            <input type="text" readonly :value="modal.subUrl" class="flex-1 px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs font-mono text-slate-200" />
-            <button @click="copy(modal.subUrl)" class="px-3 py-2 bg-cyan-600 rounded-lg text-xs text-white">Copy</button>
-          </div>
-        </div>
-        <div>
-          <label class="block text-xs text-slate-400 mb-1">KianGate Client Token (UUID)</label>
+          <label class="block text-xs text-slate-400 mb-1">KianGate Client Token (One-Time Display)</label>
           <div class="flex gap-2">
             <input type="text" readonly :value="modal.uuid" class="flex-1 px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs font-mono text-slate-200" />
-            <button @click="copy(modal.uuid)" class="px-3 py-2 bg-slate-700 rounded-lg text-xs text-white">Copy</button>
+            <button @click="copy(modal.uuid)" class="px-3 py-2 bg-cyan-600 rounded-lg text-xs text-white">Copy</button>
           </div>
         </div>
       </div>
     </div>
   </div>
   <script src="/static/app.js"></script>
+  <script>
+    function initResizableTables() {
+      document.querySelectorAll('table').forEach((table) => {
+        if (table.dataset.resizableInit) return;
+        table.dataset.resizableInit = '1';
+        table.style.tableLayout = 'fixed';
+        table.querySelectorAll('thead th').forEach((th) => {
+          if (th.querySelector('.col-resizer')) return;
+          const resizer = document.createElement('div');
+          resizer.className = 'col-resizer';
+          th.appendChild(resizer);
+          let startX = 0, startW = 0;
+          const onMove = (e) => { th.style.width = Math.max(60, startW + (e.clientX - startX)) + 'px'; };
+          const onUp = () => {
+            resizer.classList.remove('resizing');
+            document.removeEventListener('mousemove', onMove);
+            document.removeEventListener('mouseup', onUp);
+          };
+          resizer.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            startX = e.clientX;
+            startW = th.offsetWidth;
+            resizer.classList.add('resizing');
+            document.addEventListener('mousemove', onMove);
+            document.addEventListener('mouseup', onUp);
+          });
+        });
+      });
+    }
+    document.addEventListener('DOMContentLoaded', () => setTimeout(initResizableTables, 300));
+  </script>
 </body>
 </html>

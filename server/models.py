@@ -45,6 +45,7 @@ class ClientAccount(Base):
     username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
     email: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
     uuid: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    token_hash: Mapped[Optional[str]] = mapped_column(String(128), unique=True, nullable=True, index=True)
 
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     revoked_reason: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)

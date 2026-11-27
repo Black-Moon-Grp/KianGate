@@ -65,7 +65,6 @@ class ClientResponse(BaseModel):
     id: int
     username: str
     email: str
-    uuid: str
     enabled: bool
     revoked_reason: Optional[str] = None
     quota_bytes: int
@@ -74,8 +73,13 @@ class ClientResponse(BaseModel):
     total_used_bytes: int
     expires_at: Optional[datetime] = None
     created_at: datetime
+    client_token: Optional[str] = None  # Returned only once on create/regenerate
 
     model_config = {"from_attributes": True}
+
+
+class ClientPortalAuthRequest(BaseModel):
+    token: str = Field(..., min_length=16, max_length=256)
 
 
 class SettingsUpdate(BaseModel):

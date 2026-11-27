@@ -1,4 +1,4 @@
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
@@ -40,3 +40,8 @@ async def get_db():
 async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        cols = (await conn.execute(text("PRAGMA table_info(client_accounts)"))).fetchall()
+        col_names = {c[1] for c in cols}
+        if "token_hash" not in col_names:
+            await conn.execute(text("ALTER TABLE client_accounts ADD COLUMN token_hash VARCHAR(128)"))
+            await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_client_accounts_token_hash ON client_accounts (token_hash)"))

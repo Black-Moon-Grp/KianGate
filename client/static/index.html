@@ -6,6 +6,14 @@
   <title>KianGate Client</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+  <style>
+    table th { position: relative; user-select: none; }
+    .col-resizer {
+      position: absolute; top: 0; right: 0; width: 6px; height: 100%;
+      cursor: col-resize; user-select: none; z-index: 10;
+    }
+    .col-resizer:hover, .col-resizer.resizing { background: rgba(6, 182, 212, 0.6); }
+  </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen p-6" x-data="clientApp()" x-init="init()">
   <div class="max-w-5xl mx-auto space-y-6">
@@ -24,17 +32,17 @@
       </div>
     </header>
 
-    <!-- Server Connection -->
+    <!-- Server Connection (Persisted on Client Backend) -->
     <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
       <div>
         <label class="block text-xs text-slate-400 mb-1">Server URL</label>
         <input type="url" x-model="serverUrl" placeholder="http://SERVER_IP:8080" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white" />
       </div>
       <div>
-        <label class="block text-xs text-slate-400 mb-1">Client Token (UUID)</label>
-        <input type="text" x-model="clientUuid" placeholder="Paste your UUID" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm font-mono text-white" />
+        <label class="block text-xs text-slate-400 mb-1">Client Token</label>
+        <input type="password" x-model="clientUuid" placeholder="Enter token (saved securely on client)" class="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm font-mono text-white" />
       </div>
-      <button @click="fetchPortal()" class="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 rounded-lg text-sm font-medium text-white h-[38px]">Fetch Exits</button>
+      <button @click="fetchPortal()" class="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 rounded-lg text-sm font-medium text-white h-[38px]">Fetch &amp; Save</button>
     </div>
 
     <!-- Account Info -->
@@ -59,8 +67,8 @@
       </div>
     </div>
 
-    <!-- Controls & Exits Table -->
-    <div x-show="exits.length > 0" class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+    <!-- Controls & Exits Table (No raw V2Ray details exposed, copy disabled) -->
+    <div x-show="exits.length > 0" oncontextmenu="return false" class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4 select-none">
       <div class="flex flex-wrap gap-2 justify-between items-center">
         <h2 class="text-base font-semibold text-white">Available Server Exits (<span x-text="exits.length"></span>)</h2>
         <div class="flex gap-2">
@@ -80,7 +88,6 @@
           <tr>
             <th class="px-3 py-2.5">Exit</th>
             <th class="px-3 py-2.5">Protocol</th>
-            <th class="px-3 py-2.5">Port</th>
             <th class="px-3 py-2.5">Client Ping</th>
             <th class="px-3 py-2.5">Speed</th>
             <th class="px-3 py-2.5 text-right">Action</th>
@@ -91,7 +98,6 @@
             <tr>
               <td class="px-3 py-2.5 font-medium text-white" x-text="ex.name"></td>
               <td class="px-3 py-2.5 uppercase text-xs font-mono text-slate-400" x-text="ex.protocol"></td>
-              <td class="px-3 py-2.5 font-mono text-xs" x-text="ex.exit_port"></td>
               <td class="px-3 py-2.5 font-mono text-xs" :class="ex.alive ? 'text-emerald-400' : (ex.alive === false ? 'text-red-400' : 'text-slate-500')"
                   x-text="ex.latency_ms ? ex.latency_ms + ' ms' : (ex.alive === false ? 'Failed' : '-')"></td>
               <td class="px-3 py-2.5 font-mono text-xs" x-text="ex.speed_mbps ? ex.speed_mbps + ' Mbps' : '-'"></td>
@@ -110,16 +116,22 @@
   <script>
     function clientApp() {
       return {
-        serverUrl: localStorage.getItem('kg_server') || '',
-        clientUuid: localStorage.getItem('kg_uuid') || '',
+        serverUrl: '',
+        clientUuid: '',
         portal: null,
         exits: [],
         testing: false,
         status: { connected: false, active_exit_id: null, active_exit_name: '', socks_proxy: '', http_proxy: '' },
 
         async init() {
-          await this.loadStatus();
-          if (this.serverUrl && this.clientUuid) await this.fetchPortal();
+          const saved = await (await fetch('/api/state')).json();
+          this.serverUrl = saved.server_url || '';
+          this.status = saved.status || this.status;
+          if (saved.portal) {
+            this.portal = saved.portal;
+            this.exits = (saved.portal.exits || []).map(e => ({ ...e, alive: null, latency_ms: null, speed_mbps: null }));
+            setTimeout(initResizableTables, 150);
+          }
           setInterval(() => this.loadStatus(), 4000);
         },
 
@@ -128,15 +140,14 @@
         },
 
         async fetchPortal() {
-          localStorage.setItem('kg_server', this.serverUrl);
-          localStorage.setItem('kg_uuid', this.clientUuid);
           const res = await fetch('/api/fetch-portal', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ server_url: this.serverUrl, client_uuid: this.clientUuid }),
           });
           if (!res.ok) { alert('Failed to fetch portal'); return; }
           this.portal = await res.json();
-          this.exits = this.portal.exits.map(e => ({ ...e, alive: null, latency_ms: null, speed_mbps: null }));
+          this.exits = (this.portal.exits || []).map(e => ({ ...e, alive: null, latency_ms: null, speed_mbps: null }));
+          setTimeout(initResizableTables, 150);
         },
 
         async testAll(measureSpeed) {
@@ -144,7 +155,7 @@
           try {
             const res = await (await fetch('/api/test-exits', {
               method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ exits: this.exits, client_uuid: this.clientUuid, measure_speed: measureSpeed }),
+              body: JSON.stringify({ measure_speed: measureSpeed }),
             })).json();
             const map = Object.fromEntries(res.results.map(r => [r.id, r]));
             this.exits = this.exits.map(e => ({ ...e, ...(map[e.id] || {}) }))
@@ -155,7 +166,7 @@
         async connect(ex) {
           await fetch('/api/connect', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ exit: ex, client_uuid: this.clientUuid }),
+            body: JSON.stringify({ exit_id: ex.id }),
           });
           await this.loadStatus();
         },
@@ -171,6 +182,35 @@
           await this.loadStatus();
         },
       };
+    }
+
+    function initResizableTables() {
+      document.querySelectorAll('table').forEach((table) => {
+        if (table.dataset.resizableInit) return;
+        table.dataset.resizableInit = '1';
+        table.style.tableLayout = 'fixed';
+        table.querySelectorAll('thead th').forEach((th) => {
+          if (th.querySelector('.col-resizer')) return;
+          const resizer = document.createElement('div');
+          resizer.className = 'col-resizer';
+          th.appendChild(resizer);
+          let startX = 0, startW = 0;
+          const onMove = (e) => { th.style.width = Math.max(60, startW + (e.clientX - startX)) + 'px'; };
+          const onUp = () => {
+            resizer.classList.remove('resizing');
+            document.removeEventListener('mousemove', onMove);
+            document.removeEventListener('mouseup', onUp);
+          };
+          resizer.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            startX = e.clientX;
+            startW = th.offsetWidth;
+            resizer.classList.add('resizing');
+            document.addEventListener('mousemove', onMove);
+            document.addEventListener('mouseup', onUp);
+          });
+        });
+      });
     }
   </script>
 </body>

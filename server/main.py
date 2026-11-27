@@ -1,10 +1,12 @@
 import base64
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+import hashlib
 import io
 import json
 import logging
 from pathlib import Path
+import secrets
 from typing import Optional
 from urllib.parse import quote
 import uuid as uuid_lib
@@ -28,6 +30,7 @@ from server.schemas import (
     BulkImportResponse,
     ChangePasswordRequest,
     ClientCreate,
+    ClientPortalAuthRequest,
     ClientResponse,
     ClientUpdate,
     ExitConfigResponse,
@@ -286,10 +289,14 @@ async def create_client(
     )
     quota_bytes = int(payload.quota_mb * 1024 * 1024) if payload.quota_mb > 0 else 0
 
+    raw_token = f"kg_{secrets.token_urlsafe(32)}"
+    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
     client = ClientAccount(
         username=payload.username,
         email=f"{payload.username}@kiangate.local",
         uuid=str(uuid_lib.uuid4()),
+        token_hash=token_hash,
         enabled=payload.enabled,
         quota_bytes=quota_bytes,
         expires_at=expires_at,
@@ -300,7 +307,28 @@ async def create_client(
 
     if client.enabled:
         await xray_engine.sync_client_add(client.email, client.uuid)
-    return client
+
+    resp = ClientResponse.model_validate(client)
+    resp.client_token = raw_token
+    return resp
+
+
+@app.post("/api/clients/{client_id}/regenerate-token", response_model=ClientResponse)
+async def regenerate_client_token(
+    client_id: int,
+    _: AdminUser = Depends(get_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    client = await db.get(ClientAccount, client_id)
+    if not client:
+        raise HTTPException(status_code=404, detail="Client not found")
+    raw_token = f"kg_{secrets.token_urlsafe(32)}"
+    client.token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    await db.commit()
+    await db.refresh(client)
+    resp = ClientResponse.model_validate(client)
+    resp.client_token = raw_token
+    return resp
 
 
 @app.patch("/api/clients/{client_id}", response_model=ClientResponse)
@@ -350,31 +378,28 @@ async def delete_client(client_id: int, _: AdminUser = Depends(get_admin), db: A
     return {"status": "deleted"}
 
 
-@app.get("/api/clients/{client_id}/qr")
-async def client_sub_qr(
-    client_id: int,
+@app.post("/api/client-portal/auth")
+async def client_portal_auth(
+    payload: ClientPortalAuthRequest,
     request: Request,
-    _: AdminUser = Depends(get_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    client = await db.get(ClientAccount, client_id)
-    if not client:
-        raise HTTPException(status_code=404, detail="Client not found")
-    sub_url = f"{str(request.base_url).rstrip('/')}/sub/{client.uuid}"
-    img = qrcode.make(sub_url)
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    buf.seek(0)
-    return StreamingResponse(buf, media_type="image/png")
+    """
+    Authenticates a KianGate Client using a one-way SHA-256 hashed token.
+    Never exposes raw vless:// links to browsers or external V2Ray apps.
+    """
+    if request.headers.get("X-KianGate-Client") != "1":
+        raise HTTPException(
+            status_code=403,
+            detail="Direct browser or V2Ray app access is disabled. Use the KianGate Client.",
+        )
 
-
-# --- Public Client Portal & Subscription Endpoints ---
-@app.get("/api/client-portal/{client_uuid}")
-async def client_portal_info(client_uuid: str, db: AsyncSession = Depends(get_db)):
-    """Used by the KianGate Client App to fetch all exits, user MB quota, and expiration."""
-    client = (await db.execute(select(ClientAccount).where(ClientAccount.uuid == client_uuid))).scalar_one_or_none()
-    if not client:
-        raise HTTPException(status_code=404, detail="Invalid client token")
+    token_hash = hashlib.sha256(payload.token.strip().encode("utf-8")).hexdigest()
+    client = (
+        await db.execute(select(ClientAccount).where(ClientAccount.token_hash == token_hash))
+    ).scalar_one_or_none()
+    if not client or not client.enabled:
+        raise HTTPException(status_code=403, detail="Invalid or disabled client token")
 
     host = await _get_public_host(db)
     exits = (
@@ -387,14 +412,13 @@ async def client_portal_info(client_uuid: str, db: AsyncSession = Depends(get_db
 
     return {
         "username": client.username,
-        "uuid": client.uuid,
+        "xray_uuid": client.uuid,
         "enabled": client.enabled,
         "revoked_reason": client.revoked_reason,
         "quota_mb": quota_mb,
         "used_mb": used_mb,
         "remaining_mb": remaining_mb,
         "expires_at": client.expires_at.isoformat() if client.expires_at else None,
-        "public_host": host,
         "exits": [
             {
                 "id": e.id,
@@ -402,40 +426,7 @@ async def client_portal_info(client_uuid: str, db: AsyncSession = Depends(get_db
                 "protocol": e.protocol,
                 "exit_port": e.exit_port,
                 "server_host": host,
-                "vless_link": f"vless://{client.uuid}@{host}:{e.exit_port}?type=tcp&security=none&encryption=none#{quote(e.name)}",
             }
             for e in exits
         ],
     }
-
-
-@app.get("/sub/{client_uuid}")
-async def client_subscription(client_uuid: str, db: AsyncSession = Depends(get_db)):
-    """Standard V2Ray subscription returning all server exits for v2rayNG / v2rayN / Streisand."""
-    client = (await db.execute(select(ClientAccount).where(ClientAccount.uuid == client_uuid))).scalar_one_or_none()
-    if not client:
-        raise HTTPException(status_code=404, detail="Subscription not found")
-
-    host = await _get_public_host(db)
-    exits = (
-        await db.execute(select(ExitConfig).where(ExitConfig.enabled == True).order_by(ExitConfig.id.asc()))
-    ).scalars().all()
-
-    links = [
-        f"vless://{client.uuid}@{host}:{e.exit_port}?type=tcp&security=none&encryption=none#{quote(e.name)}"
-        for e in exits
-    ]
-    b64 = base64.b64encode("\n".join(links).encode("utf-8")).decode("ascii")
-    expire_ts = int(client.expires_at.timestamp()) if client.expires_at else 0
-    userinfo = (
-        f"upload={client.upload_bytes}; download={client.download_bytes}; "
-        f"total={client.quota_bytes}; expire={expire_ts}"
-    )
-    return PlainTextResponse(
-        content=b64,
-        headers={
-            "Profile-Title": f"KianGate - {client.username}",
-            "Subscription-Userinfo": userinfo,
-            "Profile-Update-Interval": "1",
-        },
-    )

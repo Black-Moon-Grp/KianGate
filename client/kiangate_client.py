@@ -19,6 +19,7 @@ XRAY_ASSETS_DIR = os.environ.get("XRAY_ASSETS_DIR", "/usr/local/share/xray")
 CLIENT_STATIC = Path(__file__).resolve().parent / "static"
 LOCAL_SOCKS_PORT = int(os.environ.get("CLIENT_SOCKS_PORT", "10808"))
 LOCAL_HTTP_PORT = int(os.environ.get("CLIENT_HTTP_PORT", "10809"))
+STATE_FILE = Path(os.environ.get("CLIENT_STATE_FILE", str(Path.home() / ".kiangate_client_state.json")))
 
 
 class ConnectPortalRequest(BaseModel):
@@ -27,14 +28,11 @@ class ConnectPortalRequest(BaseModel):
 
 
 class TestExitsRequest(BaseModel):
-    exits: list[dict[str, Any]]
-    client_uuid: str
     measure_speed: bool = False
 
 
 class ActivateExitRequest(BaseModel):
-    exit: dict[str, Any]
-    client_uuid: str
+    exit_id: int
 
 
 class ClientRunner:
@@ -43,6 +41,44 @@ class ClientRunner:
         self.active_exit_id: Optional[int] = None
         self.active_exit_name: Optional[str] = None
         self.config_path = Path(tempfile.gettempdir()) / "kiangate_client_xray.json"
+
+        # Persisted backend-only state (never leaked to browser)
+        self.server_url: str = ""
+        self.client_token: str = ""
+        self.xray_uuid: str = ""
+        self.portal_data: Optional[dict[str, Any]] = None
+        self.exits_internal: list[dict[str, Any]] = []
+
+    def load_state(self) -> None:
+        if not STATE_FILE.is_file():
+            return
+        try:
+            data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+            self.server_url = data.get("server_url", "")
+            self.client_token = data.get("client_token", "")
+            self.xray_uuid = data.get("xray_uuid", "")
+            self.active_exit_id = data.get("active_exit_id")
+            self.exits_internal = data.get("exits_internal", [])
+            self.portal_data = data.get("portal_data")
+        except Exception:
+            pass
+
+    def save_state(self) -> None:
+        try:
+            STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            STATE_FILE.write_text(
+                json.dumps({
+                    "server_url": self.server_url,
+                    "client_token": self.client_token,
+                    "xray_uuid": self.xray_uuid,
+                    "active_exit_id": self.active_exit_id,
+                    "portal_data": self.portal_data,
+                    "exits_internal": self.exits_internal,
+                }),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
 
     @property
     def is_connected(self) -> bool:
@@ -58,8 +94,13 @@ class ClientRunner:
         self.proc = None
         self.active_exit_id = None
         self.active_exit_name = None
+        self.save_state()
 
-    async def connect(self, ex: dict[str, Any], client_uuid: str) -> None:
+    async def connect_by_id(self, exit_id: int) -> None:
+        ex = next((e for e in self.exits_internal if int(e["id"]) == exit_id), None)
+        if not ex or not self.xray_uuid:
+            raise HTTPException(status_code=404, detail="Exit not found or client not configured")
+
         await self.disconnect()
         geoip_exists = (Path(XRAY_ASSETS_DIR) / "geoip.dat").is_file()
         geosite_exists = (Path(XRAY_ASSETS_DIR) / "geosite.dat").is_file()
@@ -96,7 +137,7 @@ class ClientRunner:
                         "vnext": [{
                             "address": ex["server_host"],
                             "port": int(ex["exit_port"]),
-                            "users": [{"id": client_uuid, "encryption": "none"}],
+                            "users": [{"id": self.xray_uuid, "encryption": "none"}],
                         }]
                     },
                     "streamSettings": {"network": "tcp", "security": "none"},
@@ -129,6 +170,25 @@ class ClientRunner:
             raise RuntimeError(f"Xray client failed: {err[:200]}")
         self.active_exit_id = int(ex["id"])
         self.active_exit_name = str(ex["name"])
+        self.save_state()
+
+    def sanitized_portal(self) -> Optional[dict[str, Any]]:
+        """Returns ONLY safe display metadata to the browser—never server_host, exit_port, or uuid."""
+        if not self.portal_data:
+            return None
+        return {
+            "username": self.portal_data.get("username"),
+            "enabled": self.portal_data.get("enabled"),
+            "revoked_reason": self.portal_data.get("revoked_reason"),
+            "quota_mb": self.portal_data.get("quota_mb"),
+            "used_mb": self.portal_data.get("used_mb"),
+            "remaining_mb": self.portal_data.get("remaining_mb"),
+            "expires_at": self.portal_data.get("expires_at"),
+            "exits": [
+                {"id": e["id"], "name": e["name"], "protocol": e["protocol"]}
+                for e in self.exits_internal
+            ],
+        }
 
 
 runner = ClientRunner()
@@ -136,8 +196,15 @@ runner = ClientRunner()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    runner.load_state()
+    if runner.active_exit_id and runner.exits_internal and runner.xray_uuid:
+        try:
+            await runner.connect_by_id(runner.active_exit_id)
+        except Exception:
+            pass
     yield
-    await runner.disconnect()
+    if runner.proc is not None and runner.proc.returncode is None:
+        runner.proc.terminate()
 
 
 app = FastAPI(title="KianGate Client", lifespan=lifespan)
@@ -220,6 +287,22 @@ async def index():
     return FileResponse(CLIENT_STATIC / "index.html")
 
 
+@app.get("/api/state")
+async def get_saved_state():
+    return {
+        "configured": bool(runner.server_url and runner.client_token),
+        "server_url": runner.server_url,
+        "portal": runner.sanitized_portal(),
+        "status": {
+            "connected": runner.is_connected,
+            "active_exit_id": runner.active_exit_id,
+            "active_exit_name": runner.active_exit_name,
+            "socks_proxy": f"127.0.0.1:{LOCAL_SOCKS_PORT}",
+            "http_proxy": f"127.0.0.1:{LOCAL_HTTP_PORT}",
+        },
+    }
+
+
 @app.get("/api/status")
 async def status():
     return {
@@ -233,24 +316,36 @@ async def status():
 
 @app.post("/api/fetch-portal")
 async def fetch_portal(payload: ConnectPortalRequest):
-    url = f"{payload.server_url.strip().rstrip('/')}/api/client-portal/{payload.client_uuid.strip()}"
+    srv = payload.server_url.strip().rstrip("/")
+    tok = payload.client_uuid.strip()
+    url = f"{srv}/api/client-portal/auth"
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            r = await client.get(url)
+            r = await client.post(url, json={"token": tok}, headers={"X-KianGate-Client": "1"})
             if r.status_code != 200:
                 raise HTTPException(status_code=r.status_code, detail=r.text)
-            return r.json()
+            data = r.json()
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Cannot reach KianGate server: {exc}")
 
+    runner.server_url = srv
+    runner.client_token = tok
+    runner.xray_uuid = data.get("xray_uuid", "")
+    runner.exits_internal = data.get("exits", [])
+    runner.portal_data = data
+    runner.save_state()
+    return runner.sanitized_portal()
+
 
 @app.post("/api/test-exits")
 async def test_exits(payload: TestExitsRequest):
+    if not runner.exits_internal or not runner.xray_uuid:
+        raise HTTPException(status_code=400, detail="Fetch exits first")
     sem = asyncio.Semaphore(8)
     results = await asyncio.gather(
-        *[_test_single_exit(ex, payload.client_uuid, sem, payload.measure_speed) for ex in payload.exits]
+        *[_test_single_exit(ex, runner.xray_uuid, sem, payload.measure_speed) for ex in runner.exits_internal]
     )
     return {"results": results}
 
@@ -258,8 +353,10 @@ async def test_exits(payload: TestExitsRequest):
 @app.post("/api/connect")
 async def connect_exit(payload: ActivateExitRequest):
     try:
-        await runner.connect(payload.exit, payload.client_uuid)
+        await runner.connect_by_id(payload.exit_id)
         return {"status": "connected", "exit_id": runner.active_exit_id}
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
