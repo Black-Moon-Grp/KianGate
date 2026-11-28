@@ -36,6 +36,14 @@ class ActivateExitRequest(BaseModel):
     exit_id: int
 
 
+class RoutingModeRequest(BaseModel):
+    mode: str  # "smart" | "direct_all"
+
+
+class ShellProxyRequest(BaseModel):
+    enabled: bool
+
+
 class ClientRunner:
     def __init__(self) -> None:
         self.proc: Optional[asyncio.subprocess.Process] = None
@@ -49,6 +57,8 @@ class ClientRunner:
         self.xray_uuid: str = ""
         self.device_id: str = str(uuid_lib.uuid4())
         self.session_id: str = ""
+        self.routing_mode: str = "smart"  # "smart" (Iran direct, foreign proxy) | "direct_all" (bypass all)
+        self.shell_proxy_enabled: bool = False
         self.portal_data: Optional[dict[str, Any]] = None
         self.exits_internal: list[dict[str, Any]] = []
         self._hb_task: Optional[asyncio.Task] = None
@@ -63,6 +73,8 @@ class ClientRunner:
             self.xray_uuid = data.get("xray_uuid", "")
             self.device_id = data.get("device_id") or str(uuid_lib.uuid4())
             self.session_id = data.get("session_id", "")
+            self.routing_mode = data.get("routing_mode", "smart")
+            self.shell_proxy_enabled = bool(data.get("shell_proxy_enabled", False))
             self.active_exit_id = data.get("active_exit_id")
             self.exits_internal = data.get("exits_internal", [])
             self.portal_data = data.get("portal_data")
@@ -79,6 +91,8 @@ class ClientRunner:
                     "xray_uuid": self.xray_uuid,
                     "device_id": self.device_id,
                     "session_id": self.session_id,
+                    "routing_mode": self.routing_mode,
+                    "shell_proxy_enabled": self.shell_proxy_enabled,
                     "active_exit_id": self.active_exit_id,
                     "portal_data": self.portal_data,
                     "exits_internal": self.exits_internal,
@@ -189,11 +203,15 @@ class ClientRunner:
             ],
             "routing": {
                 "domainStrategy": "IPIfNonMatch",
-                "rules": [
-                    {"type": "field", "ip": bypass_ips, "outboundTag": "direct"},
-                    {"type": "field", "domain": bypass_domains, "outboundTag": "direct"},
-                    {"type": "field", "network": "tcp,udp", "outboundTag": "proxy"},
-                ],
+                "rules": (
+                    [{"type": "field", "network": "tcp,udp", "outboundTag": "direct"}]
+                    if self.routing_mode == "direct_all"
+                    else [
+                        {"type": "field", "ip": bypass_ips, "outboundTag": "direct"},
+                        {"type": "field", "domain": bypass_domains, "outboundTag": "direct"},
+                        {"type": "field", "network": "tcp,udp", "outboundTag": "proxy"},
+                    ]
+                ),
             },
         }
         self.config_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
@@ -341,6 +359,8 @@ async def get_saved_state():
             "connected": runner.is_connected,
             "active_exit_id": runner.active_exit_id,
             "active_exit_name": runner.active_exit_name,
+            "routing_mode": runner.routing_mode,
+            "shell_proxy_enabled": runner.shell_proxy_enabled,
             "socks_proxy": f"127.0.0.1:{LOCAL_SOCKS_PORT}",
             "http_proxy": f"127.0.0.1:{LOCAL_HTTP_PORT}",
         },
@@ -353,9 +373,46 @@ async def status():
         "connected": runner.is_connected,
         "active_exit_id": runner.active_exit_id,
         "active_exit_name": runner.active_exit_name,
+        "routing_mode": runner.routing_mode,
+        "shell_proxy_enabled": runner.shell_proxy_enabled,
         "socks_proxy": f"127.0.0.1:{LOCAL_SOCKS_PORT}",
         "http_proxy": f"127.0.0.1:{LOCAL_HTTP_PORT}",
     }
+
+
+@app.post("/api/routing-mode")
+async def set_routing_mode(payload: RoutingModeRequest):
+    if payload.mode not in ("smart", "direct_all"):
+        raise HTTPException(status_code=400, detail="Mode must be 'smart' or 'direct_all'")
+    runner.routing_mode = payload.mode
+    runner.save_state()
+    if runner.is_connected and runner.active_exit_id:
+        await runner.connect_by_id(runner.active_exit_id)
+    return {"routing_mode": runner.routing_mode}
+
+
+@app.post("/api/shell-proxy")
+async def set_shell_proxy(payload: ShellProxyRequest):
+    runner.shell_proxy_enabled = payload.enabled
+    runner.save_state()
+    env_file = Path.home() / ".kiangate_shell_env"
+    if payload.enabled:
+        env_file.write_text(
+            f"export http_proxy=http://127.0.0.1:{LOCAL_HTTP_PORT}\n"
+            f"export https_proxy=http://127.0.0.1:{LOCAL_HTTP_PORT}\n"
+            f"export all_proxy=socks5h://127.0.0.1:{LOCAL_SOCKS_PORT}\n"
+            f"export HTTP_PROXY=http://127.0.0.1:{LOCAL_HTTP_PORT}\n"
+            f"export HTTPS_PROXY=http://127.0.0.1:{LOCAL_HTTP_PORT}\n"
+            f"export ALL_PROXY=socks5h://127.0.0.1:{LOCAL_SOCKS_PORT}\n"
+            f"export NO_PROXY=localhost,127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,.ir\n",
+            encoding="utf-8",
+        )
+    else:
+        env_file.write_text(
+            "unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY\n",
+            encoding="utf-8",
+        )
+    return {"shell_proxy_enabled": runner.shell_proxy_enabled, "env_file": str(env_file)}
 
 
 @app.post("/api/fetch-portal")

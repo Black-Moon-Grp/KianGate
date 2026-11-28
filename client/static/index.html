@@ -45,6 +45,36 @@
       <button @click="fetchPortal()" class="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 rounded-lg text-sm font-medium text-white h-[38px]">Fetch &amp; Save</button>
     </div>
 
+    <!-- Traffic & Shell Bypass Controls -->
+    <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-xs text-slate-400 mr-1">Traffic Mode:</span>
+        <button @click="setRoutingMode('smart')"
+                :class="status.routing_mode !== 'direct_all' ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300'"
+                class="px-3 py-1.5 rounded-lg text-xs font-medium">
+          Smart (Iran Direct, Foreign Proxy)
+        </button>
+        <button @click="setRoutingMode('direct_all')"
+                :class="status.routing_mode === 'direct_all' ? 'bg-amber-600 text-white' : 'bg-slate-800 text-slate-300'"
+                class="px-3 py-1.5 rounded-lg text-xs font-medium">
+          Bypass All (No Proxy / Direct)
+        </button>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-xs text-slate-400">Shell Traffic:</span>
+        <button @click="setShellProxy(false)"
+                :class="!status.shell_proxy_enabled ? 'bg-emerald-700 text-white' : 'bg-slate-800 text-slate-300'"
+                class="px-3 py-1.5 rounded-lg text-xs font-medium">
+          Shell Direct (No Proxy)
+        </button>
+        <button @click="setShellProxy(true)"
+                :class="status.shell_proxy_enabled ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300'"
+                class="px-3 py-1.5 rounded-lg text-xs font-medium">
+          Shell via Proxy
+        </button>
+      </div>
+    </div>
+
     <!-- Account Info -->
     <div x-show="portal" class="grid grid-cols-2 sm:grid-cols-4 gap-4">
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
@@ -121,7 +151,7 @@
         portal: null,
         exits: [],
         testing: false,
-        status: { connected: false, active_exit_id: null, active_exit_name: '', socks_proxy: '', http_proxy: '' },
+        status: { connected: false, active_exit_id: null, active_exit_name: '', routing_mode: 'smart', shell_proxy_enabled: false, socks_proxy: '', http_proxy: '' },
 
         async init() {
           const saved = await (await fetch('/api/state')).json();
@@ -183,6 +213,22 @@
 
         async disconnect() {
           await fetch('/api/disconnect', { method: 'POST' });
+          await this.loadStatus();
+        },
+
+        async setRoutingMode(mode) {
+          await fetch('/api/routing-mode', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode }),
+          });
+          await this.loadStatus();
+        },
+
+        async setShellProxy(enabled) {
+          await fetch('/api/shell-proxy', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled }),
+          });
           await this.loadStatus();
         },
       };
