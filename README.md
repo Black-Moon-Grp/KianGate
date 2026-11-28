@@ -18,6 +18,15 @@ sudo bash -c 'apt-get update && apt-get install -y git && git clone https://gith
 sudo bash -c 'apt-get update && apt-get install -y git && git clone https://github.com/Black-Moon-Grp/KianGate.git /tmp/kg && bash /tmp/kg/deploy/install-client.sh && rm -rf /tmp/kg'
 ```
 
+## One-Line Mobile Install (Android Termux)
+Install **Termux** (from F-Droid/GitHub) and run:
+```bash
+curl -fsSL https://raw.githubusercontent.com/Black-Moon-Grp/KianGate/main/deploy/install-mobile.sh | bash
+```
+Then run `kiangate`, open `http://127.0.0.1:9090` in your phone browser, and route Android traffic via SOCKS5 `127.0.0.1:10808` (e.g., SocksDroid) or HTTP `127.0.0.1:10809`.
+
+> **iOS:** Run the KianGate Client in Docker on a local router/PC (`-p 9090:9090 -p 10809:10809`) and set your iPhone Wi-Fi HTTP Proxy to `<PC_LAN_IP>:10809`.
+
 ## Docker (Server or Client)
 Server:
 ```bash

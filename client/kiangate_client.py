@@ -7,6 +7,7 @@ import socket
 import tempfile
 import time
 from typing import Any, Optional
+import uuid as uuid_lib
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
@@ -46,8 +47,11 @@ class ClientRunner:
         self.server_url: str = ""
         self.client_token: str = ""
         self.xray_uuid: str = ""
+        self.device_id: str = str(uuid_lib.uuid4())
+        self.session_id: str = ""
         self.portal_data: Optional[dict[str, Any]] = None
         self.exits_internal: list[dict[str, Any]] = []
+        self._hb_task: Optional[asyncio.Task] = None
 
     def load_state(self) -> None:
         if not STATE_FILE.is_file():
@@ -57,6 +61,8 @@ class ClientRunner:
             self.server_url = data.get("server_url", "")
             self.client_token = data.get("client_token", "")
             self.xray_uuid = data.get("xray_uuid", "")
+            self.device_id = data.get("device_id") or str(uuid_lib.uuid4())
+            self.session_id = data.get("session_id", "")
             self.active_exit_id = data.get("active_exit_id")
             self.exits_internal = data.get("exits_internal", [])
             self.portal_data = data.get("portal_data")
@@ -71,6 +77,8 @@ class ClientRunner:
                     "server_url": self.server_url,
                     "client_token": self.client_token,
                     "xray_uuid": self.xray_uuid,
+                    "device_id": self.device_id,
+                    "session_id": self.session_id,
                     "active_exit_id": self.active_exit_id,
                     "portal_data": self.portal_data,
                     "exits_internal": self.exits_internal,
@@ -84,7 +92,10 @@ class ClientRunner:
     def is_connected(self) -> bool:
         return self.proc is not None and self.proc.returncode is None
 
-    async def disconnect(self) -> None:
+    async def disconnect(self, notify_server: bool = True) -> None:
+        if self._hb_task and not self._hb_task.done():
+            self._hb_task.cancel()
+            self._hb_task = None
         if self.proc is not None and self.proc.returncode is None:
             try:
                 self.proc.terminate()
@@ -94,14 +105,46 @@ class ClientRunner:
         self.proc = None
         self.active_exit_id = None
         self.active_exit_name = None
+        if notify_server and self.server_url and self.client_token and self.session_id:
+            try:
+                async with httpx.AsyncClient(timeout=4.0) as client:
+                    await client.post(
+                        f"{self.server_url}/api/client-portal/logout",
+                        json={"token": self.client_token, "session_id": self.session_id},
+                        headers={"X-KianGate-Client": "1"},
+                    )
+            except Exception:
+                pass
         self.save_state()
+
+    def start_heartbeat(self) -> None:
+        if self._hb_task is None or self._hb_task.done():
+            self._hb_task = asyncio.create_task(self._heartbeat_loop())
+
+    async def _heartbeat_loop(self) -> None:
+        while self.is_connected and self.server_url and self.client_token and self.session_id:
+            await asyncio.sleep(15)
+            if not self.is_connected:
+                break
+            try:
+                async with httpx.AsyncClient(timeout=6.0) as client:
+                    r = await client.post(
+                        f"{self.server_url}/api/client-portal/heartbeat",
+                        json={"token": self.client_token, "session_id": self.session_id},
+                        headers={"X-KianGate-Client": "1"},
+                    )
+                    if r.status_code in (403, 409):
+                        await self.disconnect(notify_server=False)
+                        break
+            except Exception:
+                pass
 
     async def connect_by_id(self, exit_id: int) -> None:
         ex = next((e for e in self.exits_internal if int(e["id"]) == exit_id), None)
         if not ex or not self.xray_uuid:
             raise HTTPException(status_code=404, detail="Exit not found or client not configured")
 
-        await self.disconnect()
+        await self.disconnect(notify_server=False)
         geoip_exists = (Path(XRAY_ASSETS_DIR) / "geoip.dat").is_file()
         geosite_exists = (Path(XRAY_ASSETS_DIR) / "geosite.dat").is_file()
 
@@ -171,6 +214,7 @@ class ClientRunner:
         self.active_exit_id = int(ex["id"])
         self.active_exit_name = str(ex["name"])
         self.save_state()
+        self.start_heartbeat()
 
     def sanitized_portal(self) -> Optional[dict[str, Any]]:
         """Returns ONLY safe display metadata to the browser—never server_host, exit_port, or uuid."""
@@ -321,7 +365,11 @@ async def fetch_portal(payload: ConnectPortalRequest):
     url = f"{srv}/api/client-portal/auth"
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            r = await client.post(url, json={"token": tok}, headers={"X-KianGate-Client": "1"})
+            r = await client.post(
+                url,
+                json={"token": tok, "device_id": runner.device_id},
+                headers={"X-KianGate-Client": "1"},
+            )
             if r.status_code != 200:
                 raise HTTPException(status_code=r.status_code, detail=r.text)
             data = r.json()
@@ -333,6 +381,7 @@ async def fetch_portal(payload: ConnectPortalRequest):
     runner.server_url = srv
     runner.client_token = tok
     runner.xray_uuid = data.get("xray_uuid", "")
+    runner.session_id = data.get("session_id", "")
     runner.exits_internal = data.get("exits", [])
     runner.portal_data = data
     runner.save_state()

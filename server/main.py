@@ -32,6 +32,7 @@ from server.schemas import (
     ClientCreate,
     ClientPortalAuthRequest,
     ClientResponse,
+    ClientSessionRequest,
     ClientUpdate,
     ExitConfigResponse,
     LoginRequest,
@@ -401,6 +402,23 @@ async def client_portal_auth(
     if not client or not client.enabled:
         raise HTTPException(status_code=403, detail="Invalid or disabled client token")
 
+    now = datetime.now(timezone.utc)
+    if client.active_device_id and client.active_device_id != payload.device_id and client.active_session_at:
+        last_seen = client.active_session_at
+        if last_seen.tzinfo is None:
+            last_seen = last_seen.replace(tzinfo=timezone.utc)
+        if (now - last_seen).total_seconds() < 45:
+            raise HTTPException(
+                status_code=409,
+                detail="Maximum 1 concurrent session allowed. Another device is currently connected.",
+            )
+
+    session_id = secrets.token_urlsafe(24)
+    client.active_device_id = payload.device_id
+    client.active_session_id = session_id
+    client.active_session_at = now
+    await db.commit()
+
     host = await _get_public_host(db)
     exits = (
         await db.execute(select(ExitConfig).where(ExitConfig.enabled == True).order_by(ExitConfig.id.asc()))
@@ -413,6 +431,7 @@ async def client_portal_auth(
     return {
         "username": client.username,
         "xray_uuid": client.uuid,
+        "session_id": session_id,
         "enabled": client.enabled,
         "revoked_reason": client.revoked_reason,
         "quota_mb": quota_mb,
@@ -430,3 +449,44 @@ async def client_portal_auth(
             for e in exits
         ],
     }
+
+
+@app.post("/api/client-portal/heartbeat")
+async def client_portal_heartbeat(
+    payload: ClientSessionRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    if request.headers.get("X-KianGate-Client") != "1":
+        raise HTTPException(status_code=403, detail="Forbidden")
+    token_hash = hashlib.sha256(payload.token.strip().encode("utf-8")).hexdigest()
+    client = (
+        await db.execute(select(ClientAccount).where(ClientAccount.token_hash == token_hash))
+    ).scalar_one_or_none()
+    if not client or not client.enabled:
+        raise HTTPException(status_code=403, detail="Account disabled or revoked")
+    if client.active_session_id != payload.session_id:
+        raise HTTPException(status_code=409, detail="Session expired or active on another device")
+    client.active_session_at = datetime.now(timezone.utc)
+    await db.commit()
+    return {"valid": True}
+
+
+@app.post("/api/client-portal/logout")
+async def client_portal_logout(
+    payload: ClientSessionRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    if request.headers.get("X-KianGate-Client") != "1":
+        raise HTTPException(status_code=403, detail="Forbidden")
+    token_hash = hashlib.sha256(payload.token.strip().encode("utf-8")).hexdigest()
+    client = (
+        await db.execute(select(ClientAccount).where(ClientAccount.token_hash == token_hash))
+    ).scalar_one_or_none()
+    if client and client.active_session_id == payload.session_id:
+        client.active_device_id = None
+        client.active_session_id = None
+        client.active_session_at = None
+        await db.commit()
+    return {"status": "logged_out"}

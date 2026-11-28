@@ -144,7 +144,11 @@
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ server_url: this.serverUrl, client_uuid: this.clientUuid }),
           });
-          if (!res.ok) { alert('Failed to fetch portal'); return; }
+          if (!res.ok) {
+            const txt = await res.text();
+            alert(txt || 'Failed to fetch portal');
+            return;
+          }
           this.portal = await res.json();
           this.exits = (this.portal.exits || []).map(e => ({ ...e, alive: null, latency_ms: null, speed_mbps: null }));
           setTimeout(initResizableTables, 150);

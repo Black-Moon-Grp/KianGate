@@ -45,3 +45,10 @@ async def init_db() -> None:
         if "token_hash" not in col_names:
             await conn.execute(text("ALTER TABLE client_accounts ADD COLUMN token_hash VARCHAR(128)"))
             await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_client_accounts_token_hash ON client_accounts (token_hash)"))
+        for col, col_type in [
+            ("active_device_id", "VARCHAR(128)"),
+            ("active_session_id", "VARCHAR(128)"),
+            ("active_session_at", "DATETIME"),
+        ]:
+            if col not in col_names:
+                await conn.execute(text(f"ALTER TABLE client_accounts ADD COLUMN {col} {col_type}"))

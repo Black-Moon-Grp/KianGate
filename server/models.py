@@ -47,6 +47,10 @@ class ClientAccount(Base):
     uuid: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
     token_hash: Mapped[Optional[str]] = mapped_column(String(128), unique=True, nullable=True, index=True)
 
+    active_device_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    active_session_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    active_session_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     revoked_reason: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
 

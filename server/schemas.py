@@ -80,6 +80,12 @@ class ClientResponse(BaseModel):
 
 class ClientPortalAuthRequest(BaseModel):
     token: str = Field(..., min_length=16, max_length=256)
+    device_id: str = Field(default="default", min_length=1, max_length=128)
+
+
+class ClientSessionRequest(BaseModel):
+    token: str = Field(..., min_length=16, max_length=256)
+    session_id: str = Field(..., min_length=8, max_length=128)
 
 
 class SettingsUpdate(BaseModel):
