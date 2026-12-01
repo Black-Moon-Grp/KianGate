@@ -21,9 +21,12 @@ if (Test-Path $RepoDir) { Remove-Item -Recurse -Force $RepoDir }
 git clone --depth 1 https://github.com/Black-Moon-Grp/KianGate.git $RepoDir
 
 $VenvDir = Join-Path $InstallDir "venv"
-python -m venv $VenvDir
-& (Join-Path $VenvDir "Scripts\pip.exe") install --upgrade pip
-& (Join-Path $VenvDir "Scripts\pip.exe") install fastapi uvicorn httpx[socks] pydantic
+$VenvPython = Join-Path $VenvDir "Scripts\python.exe"
+if (-not (Test-Path $VenvPython)) {
+    python -m venv $VenvDir
+}
+& $VenvPython -m pip install --upgrade pip
+& $VenvPython -m pip install fastapi uvicorn "httpx[socks]" pydantic
 
 Write-Host "[4/4] Creating start and stop scripts..." -ForegroundColor Cyan
 $StartBat = @"
@@ -31,8 +34,9 @@ $StartBat = @"
 cd /d "%USERPROFILE%\KianGateClient\repo"
 set XRAY_BIN=%USERPROFILE%\KianGateClient\bin\xray.exe
 set XRAY_ASSETS_DIR=%USERPROFILE%\KianGateClient\bin
-start "" http://127.0.0.1:9090
+start "" /b cmd /c "timeout /t 2 >nul && start http://127.0.0.1:9090"
 "%USERPROFILE%\KianGateClient\venv\Scripts\python.exe" -m client.kiangate_client
+if errorlevel 1 pause
 "@
 Set-Content -Path (Join-Path $InstallDir "start-kiangate.bat") -Value $StartBat -Encoding ASCII
 

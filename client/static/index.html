@@ -122,46 +122,60 @@
     <!-- Controls & Exits Table (No raw V2Ray details exposed, copy disabled) -->
     <div x-show="exits.length > 0" oncontextmenu="return false" class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4 select-none">
       <div class="flex flex-wrap gap-2 justify-between items-center">
-        <h2 class="text-base font-semibold text-white">Available Server Exits (<span x-text="exits.length"></span>)</h2>
-        <div class="flex gap-2">
+        <div class="flex flex-wrap items-center gap-3">
+          <h2 class="text-base font-semibold text-white">Available Server Exits (<span x-text="exits.length"></span>)</h2>
+          <input type="text" x-model="exitSearch" placeholder="Filter exits..."
+                 class="px-2.5 py-1 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white" />
+        </div>
+        <div class="flex flex-wrap gap-2 items-center">
+          <span x-show="testing" class="text-xs text-cyan-300 font-mono" x-text="`Testing ${testDone}/${testTotal}...`"></span>
           <button @click="testAll(false)" :disabled="testing" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 rounded-lg text-xs text-white">
-            <span x-text="testing ? 'Testing...' : 'Test Ping'"></span>
+            Test Ping
           </button>
           <button @click="testAll(true)" :disabled="testing" class="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 rounded-lg text-xs text-white">
             Test Ping + Speed
           </button>
+          <button x-show="testing" @click="stopTest()" class="px-3 py-1.5 bg-red-700 hover:bg-red-600 rounded-lg text-xs text-white">
+            Stop Test
+          </button>
           <button @click="connectBest()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 rounded-lg text-xs text-white">Auto-Connect Best</button>
-          <button x-show="status.connected" @click="disconnect()" class="px-3 py-1.5 bg-red-800 hover:bg-red-700 rounded-lg text-xs text-white">Disconnect</button>
         </div>
       </div>
 
-      <table class="w-full text-left text-sm">
-        <thead class="bg-slate-950/60 text-slate-400 text-xs uppercase">
-          <tr>
-            <th class="px-3 py-2.5">Exit</th>
-            <th class="px-3 py-2.5">Protocol</th>
-            <th class="px-3 py-2.5">Client Ping</th>
-            <th class="px-3 py-2.5">Speed</th>
-            <th class="px-3 py-2.5 text-right">Action</th>
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-slate-800">
-          <template x-for="ex in exits" :key="ex.id">
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-sm table-fixed">
+          <thead class="bg-slate-950/60 text-slate-400 text-xs uppercase">
             <tr>
-              <td class="px-3 py-2.5 font-medium text-white" x-text="ex.name"></td>
-              <td class="px-3 py-2.5 uppercase text-xs font-mono text-slate-400" x-text="ex.protocol"></td>
-              <td class="px-3 py-2.5 font-mono text-xs" :class="ex.alive ? 'text-emerald-400' : (ex.alive === false ? 'text-red-400' : 'text-slate-500')"
-                  x-text="ex.latency_ms ? ex.latency_ms + ' ms' : (ex.alive === false ? 'Failed' : '-')"></td>
-              <td class="px-3 py-2.5 font-mono text-xs" x-text="ex.speed_mbps ? ex.speed_mbps + ' Mbps' : '-'"></td>
-              <td class="px-3 py-2.5 text-right">
-                <button @click="connect(ex)" class="px-3 py-1 rounded text-xs text-white"
-                        :class="status.active_exit_id === ex.id ? 'bg-emerald-600' : 'bg-indigo-600 hover:bg-indigo-500'"
-                        x-text="status.active_exit_id === ex.id ? 'Connected' : 'Connect'"></button>
-              </td>
+              <th class="px-3 py-2.5 w-[44%]">Exit</th>
+              <th class="px-3 py-2.5 w-[12%]">Protocol</th>
+              <th class="px-3 py-2.5 w-[14%]">Client Ping</th>
+              <th class="px-3 py-2.5 w-[14%]">Speed</th>
+              <th class="px-3 py-2.5 w-[16%] text-right">Action</th>
             </tr>
-          </template>
-        </tbody>
-      </table>
+          </thead>
+          <tbody class="divide-y divide-slate-800">
+            <template x-for="ex in filteredExits()" :key="ex.id">
+              <tr class="hover:bg-slate-800/30">
+                <td class="px-3 py-2.5 font-medium text-white truncate" x-text="ex.name"></td>
+                <td class="px-3 py-2.5 uppercase text-xs font-mono text-slate-400" x-text="ex.protocol"></td>
+                <td class="px-3 py-2.5 font-mono text-xs" :class="ex.alive ? 'text-emerald-400' : (ex.alive === false ? 'text-red-400' : 'text-slate-500')"
+                    x-text="ex.latency_ms ? ex.latency_ms + ' ms' : (ex.alive === false ? 'Failed' : '-')"></td>
+                <td class="px-3 py-2.5 font-mono text-xs" x-text="ex.speed_mbps ? ex.speed_mbps + ' Mbps' : '-'"></td>
+                <td class="px-3 py-2.5 text-right">
+                  <button @click="connect(ex)" class="px-3 py-1 rounded text-xs text-white"
+                          :class="status.active_exit_id === ex.id ? 'bg-emerald-600' : 'bg-indigo-600 hover:bg-indigo-500'"
+                          x-text="status.active_exit_id === ex.id ? 'Connected' : 'Connect'"></button>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+      <div x-show="exits.length > 100 && !showAllExits" class="text-center pt-2">
+        <button @click="showAllExits = true" class="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs text-slate-300">
+          Showing top 100 exits — Click to Show All (<span x-text="exits.length"></span>)
+        </button>
+      </div>
     </div>
   </div>
 
@@ -172,8 +186,19 @@
         clientUuid: '',
         portal: null,
         exits: [],
+        exitSearch: '',
+        showAllExits: false,
         testing: false,
+        testDone: 0,
+        testTotal: 0,
+        _testPoller: null,
         status: { connected: false, active_exit_id: null, active_exit_name: '', routing_mode: 'smart', shell_proxy_enabled: false, system_proxy_enabled: false, is_windows: false, socks_proxy: '', http_proxy: '' },
+
+        filteredExits() {
+          const q = (this.exitSearch || '').trim().toLowerCase();
+          let list = q ? this.exits.filter(e => e.name.toLowerCase().includes(q) || e.protocol.toLowerCase().includes(q)) : this.exits;
+          return (this.showAllExits || q) ? list : list.slice(0, 100);
+        },
 
         async init() {
           const saved = await (await fetch('/api/state')).json();
@@ -208,15 +233,32 @@
 
         async testAll(measureSpeed) {
           this.testing = true;
-          try {
-            const res = await (await fetch('/api/test-exits', {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ measure_speed: measureSpeed }),
-            })).json();
-            const map = Object.fromEntries(res.results.map(r => [r.id, r]));
-            this.exits = this.exits.map(e => ({ ...e, ...(map[e.id] || {}) }))
+          this.testDone = 0;
+          this.testTotal = this.exits.length;
+          await fetch('/api/test-exits', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ measure_speed: measureSpeed }),
+          });
+          if (this._testPoller) clearInterval(this._testPoller);
+          this._testPoller = setInterval(async () => {
+            const st = await (await fetch('/api/test-status')).json();
+            this.testDone = st.done;
+            this.testTotal = st.total;
+            const map = st.results || {};
+            this.exits = this.exits.map(e => ({ ...e, ...(map[e.id] || map[String(e.id)] || {}) }))
               .sort((a, b) => (a.latency_ms ?? 999999) - (b.latency_ms ?? 999999));
-          } finally { this.testing = false; }
+            if (!st.running) {
+              this.testing = false;
+              clearInterval(this._testPoller);
+              this._testPoller = null;
+            }
+          }, 1500);
+        },
+
+        async stopTest() {
+          await fetch('/api/test-stop', { method: 'POST' });
+          this.testing = false;
+          if (this._testPoller) { clearInterval(this._testPoller); this._testPoller = null; }
         },
 
         async connect(ex) {

@@ -100,6 +100,11 @@ class ClientRunner:
         self.portal_data: Optional[dict[str, Any]] = None
         self.exits_internal: list[dict[str, Any]] = []
         self._hb_task: Optional[asyncio.Task] = None
+        self._test_task: Optional[asyncio.Task] = None
+        self.test_running: bool = False
+        self.test_done: int = 0
+        self.test_total: int = 0
+        self.test_results: dict[int, dict[str, Any]] = {}
 
     def load_state(self) -> None:
         if not STATE_FILE.is_file():
@@ -546,11 +551,51 @@ async def fetch_portal(payload: ConnectPortalRequest):
 async def test_exits(payload: TestExitsRequest):
     if not runner.exits_internal or not runner.xray_uuid:
         raise HTTPException(status_code=400, detail="Fetch exits first")
-    sem = asyncio.Semaphore(8)
-    results = await asyncio.gather(
-        *[_test_single_exit(ex, runner.xray_uuid, sem, payload.measure_speed) for ex in runner.exits_internal]
-    )
-    return {"results": results}
+    if runner.test_running:
+        return {"status": "already_running", "total": runner.test_total}
+
+    runner.test_running = True
+    runner.test_done = 0
+    runner.test_total = len(runner.exits_internal)
+    runner.test_results = {}
+
+    async def _run_batch():
+        sem = asyncio.Semaphore(20)
+
+        async def _one(ex: dict[str, Any]):
+            if not runner.test_running:
+                return
+            res = await _test_single_exit(ex, runner.xray_uuid, sem, payload.measure_speed)
+            runner.test_results[int(ex["id"])] = res
+            runner.test_done += 1
+
+        try:
+            await asyncio.gather(*[_one(ex) for ex in runner.exits_internal])
+        except asyncio.CancelledError:
+            pass
+        finally:
+            runner.test_running = False
+
+    runner._test_task = asyncio.create_task(_run_batch())
+    return {"status": "started", "total": runner.test_total}
+
+
+@app.get("/api/test-status")
+async def test_status():
+    return {
+        "running": runner.test_running,
+        "done": runner.test_done,
+        "total": runner.test_total,
+        "results": runner.test_results,
+    }
+
+
+@app.post("/api/test-stop")
+async def test_stop():
+    runner.test_running = False
+    if runner._test_task and not runner._test_task.done():
+        runner._test_task.cancel()
+    return {"status": "stopped"}
 
 
 @app.post("/api/connect")
