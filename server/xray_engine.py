@@ -1,7 +1,9 @@
 import asyncio
+import ipaddress
 import json
 import logging
 import os
+import re
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -13,6 +15,25 @@ from server.models import ClientAccount, ExitConfig
 from server.xray_grpc import XrayGrpcClient
 
 logger = logging.getLogger(__name__)
+
+
+def _is_private_host(host: str) -> bool:
+    try:
+        return ipaddress.ip_address(host).is_private
+    except ValueError:
+        return host in ("localhost", "127.0.0.1", "::1")
+
+
+def _is_valid_outbound_for_xray(out_obj: dict) -> Optional[str]:
+    if out_obj.get("protocol") == "vless":
+        sec = out_obj.get("streamSettings", {}).get("security", "none")
+        vnext = (out_obj.get("settings", {}).get("vnext") or [{}])[0]
+        addr = str(vnext.get("address", ""))
+        users = vnext.get("users") or [{}]
+        enc = users[0].get("encryption", "none")
+        if sec == "none" and enc == "none" and not _is_private_host(addr):
+            return "VLESS without TLS/encryption to public IP is rejected by Xray"
+    return None
 
 
 class KianGateXrayEngine:
@@ -84,7 +105,14 @@ class KianGateXrayEngine:
             tls_enabled = cert_path.is_file() and key_path.is_file()
 
             inbound_tags: list[str] = []
+            disabled_ids: list[tuple[int, str]] = []
             for ex in exits:
+                out_obj = json.loads(ex.xray_outbound_json)
+                reason = _is_valid_outbound_for_xray(out_obj)
+                if reason:
+                    disabled_ids.append((ex.id, reason))
+                    continue
+
                 in_tag = f"in-exit-{ex.id}"
                 out_tag = f"exit-{ex.id}"
                 inbound_tags.append(in_tag)
@@ -111,7 +139,6 @@ class KianGateXrayEngine:
                     "sniffing": {"enabled": True, "destOverride": ["http", "tls", "quic"]},
                 })
 
-                out_obj = json.loads(ex.xray_outbound_json)
                 out_obj["tag"] = out_tag
                 outbounds.append(out_obj)
 
@@ -120,6 +147,17 @@ class KianGateXrayEngine:
                     "inboundTag": [in_tag],
                     "outboundTag": out_tag,
                 })
+
+            if disabled_ids:
+                async with AsyncSessionLocal() as db:
+                    for eid, rsn in disabled_ids:
+                        row = await db.get(ExitConfig, eid)
+                        if row:
+                            row.enabled = False
+                            row.is_alive = False
+                            row.last_error = rsn
+                    await db.commit()
+                logger.warning("Auto-disabled %d incompatible outbound(s)", len(disabled_ids))
 
             self.active_inbound_tags = inbound_tags
             config = {
@@ -155,9 +193,27 @@ class KianGateXrayEngine:
             await asyncio.sleep(0.4)
             if self._proc.returncode is not None and self._proc.stderr:
                 err = (await self._proc.stderr.read()).decode("utf-8", errors="replace")
-                logger.error("Xray failed to start: %s", err)
-                raise RuntimeError(f"Xray failed to start: {err[:300]}")
-            logger.info("KianGate Xray running with %d exit(s)", len(exits))
+                m = re.search(r"failed to build outbound config with tag exit-(\d+)", err)
+                if m:
+                    bad_id = int(m.group(1))
+                    logger.warning("Auto-disabling invalid outbound exit-%d: %s", bad_id, err[:200])
+                    async with AsyncSessionLocal() as db:
+                        row = await db.get(ExitConfig, bad_id)
+                        if row:
+                            row.enabled = False
+                            row.is_alive = False
+                            row.last_error = err.strip()[:240]
+                            await db.commit()
+                    # Release lock and retry without the bad exit
+                else:
+                    logger.error("Xray failed to start: %s", err)
+                    raise RuntimeError(f"Xray failed to start: {err[:300]}")
+            else:
+                logger.info("KianGate Xray running with %d exit(s)", len(inbound_tags))
+                return
+
+        # Retry outside lock if a single bad outbound was pruned
+        await self.build_and_reload()
 
     async def stop(self) -> None:
         if self._proc is not None and self._proc.returncode is None:
