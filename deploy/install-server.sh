@@ -12,7 +12,7 @@ ASSETS_DIR="/usr/local/share/xray"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 apt-get update -y
-apt-get install -y python3 python3-venv python3-pip curl unzip ufw ca-certificates git
+apt-get install -y python3 python3-venv python3-pip curl unzip ufw ca-certificates git openssl
 
 TMP_XRAY="$(mktemp -d)"
 curl -fsSL -o "${TMP_XRAY}/xray.zip" "https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip"
@@ -28,10 +28,18 @@ cp -r "${SCRIPT_DIR}/server" "${APP_DIR}/"
 cp -r "${SCRIPT_DIR}/client" "${APP_DIR}/"
 cp "${SCRIPT_DIR}/requirements.txt" "${APP_DIR}/"
 
+if [[ ! -f "${DATA_DIR}/cert.pem" || ! -f "${DATA_DIR}/key.pem" ]]; then
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+    -keyout "${DATA_DIR}/key.pem" -out "${DATA_DIR}/cert.pem" -days 3650 \
+    -subj "/CN=KianGate"
+  chmod 600 "${DATA_DIR}/key.pem"
+fi
+
 if [[ ! -f "${APP_DIR}/.env" ]]; then
   cp "${SCRIPT_DIR}/.env.example" "${APP_DIR}/.env"
   SECRET=$(python3 -c "import secrets; print(secrets.token_urlsafe(48))")
   sed -i "s|change-this-to-a-long-random-secret-in-production|${SECRET}|g" "${APP_DIR}/.env"
+  chmod 600 "${APP_DIR}/.env"
 fi
 
 python3 -m venv "${APP_DIR}/venv"
@@ -51,6 +59,6 @@ systemctl restart kiangate-server.service
 LAN_IP=$(hostname -I | awk '{print $1}')
 echo "=========================================================="
 echo " KianGate Server Installed!"
-echo " Admin Panel: http://${LAN_IP}:8080"
+echo " Admin Panel: https://${LAN_IP}:8080"
 echo " Default Login: admin / admin123"
 echo "=========================================================="

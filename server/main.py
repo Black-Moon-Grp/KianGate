@@ -1,14 +1,12 @@
-import base64
+from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 import hashlib
-import io
-import json
 import logging
 from pathlib import Path
 import secrets
+import time
 from typing import Optional
-from urllib.parse import quote
 import uuid as uuid_lib
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -39,7 +37,14 @@ from server.schemas import (
     SettingsUpdate,
     TokenResponse,
 )
-from server.security import create_access_token, decode_access_token, hash_password, verify_password
+from server.security import (
+    create_access_token,
+    decode_access_token,
+    decrypt_token,
+    encrypt_token,
+    hash_password,
+    verify_password,
+)
 from server.xray_engine import xray_engine
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -104,6 +109,31 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title=settings.APP_NAME, lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
+_RATE_BUCKETS: dict[str, list[float]] = defaultdict(list)
+
+
+def _check_rate_limit(request: Request, max_calls: int = 12, window_sec: int = 60) -> None:
+    ip = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    bucket = [t for t in _RATE_BUCKETS[ip] if now - t < window_sec]
+    if len(bucket) >= max_calls:
+        _RATE_BUCKETS[ip] = bucket
+        raise HTTPException(status_code=429, detail="Too many attempts. Please try again later.")
+    bucket.append(now)
+    _RATE_BUCKETS[ip] = bucket
+
+
+@app.middleware("http")
+async def owasp_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
 
 async def get_admin(
     creds: HTTPAuthorizationCredentials = Depends(bearer),
@@ -132,7 +162,8 @@ async def index():
 
 # --- Auth ---
 @app.post("/api/auth/login", response_model=TokenResponse)
-async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
+async def login(payload: LoginRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    _check_rate_limit(request)
     admin = (await db.execute(select(AdminUser).where(AdminUser.username == payload.username))).scalar_one_or_none()
     if not admin or not verify_password(payload.password, admin.password_hash):
         raise HTTPException(status_code=401, detail="Invalid username or password")
@@ -292,12 +323,14 @@ async def create_client(
 
     raw_token = f"kg_{secrets.token_urlsafe(32)}"
     token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    token_enc = encrypt_token(raw_token)
 
     client = ClientAccount(
         username=payload.username,
         email=f"{payload.username}@kiangate.local",
         uuid=str(uuid_lib.uuid4()),
         token_hash=token_hash,
+        token_enc=token_enc,
         enabled=payload.enabled,
         quota_bytes=quota_bytes,
         expires_at=expires_at,
@@ -314,6 +347,21 @@ async def create_client(
     return resp
 
 
+@app.get("/api/clients/{client_id}/token")
+async def view_client_token(
+    client_id: int,
+    _: AdminUser = Depends(get_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    client = await db.get(ClientAccount, client_id)
+    if not client:
+        raise HTTPException(status_code=404, detail="Client not found")
+    token = decrypt_token(client.token_enc) if client.token_enc else None
+    if not token:
+        raise HTTPException(status_code=404, detail="Token unavailable; click New Token to generate one")
+    return {"username": client.username, "client_token": token}
+
+
 @app.post("/api/clients/{client_id}/regenerate-token", response_model=ClientResponse)
 async def regenerate_client_token(
     client_id: int,
@@ -325,6 +373,7 @@ async def regenerate_client_token(
         raise HTTPException(status_code=404, detail="Client not found")
     raw_token = f"kg_{secrets.token_urlsafe(32)}"
     client.token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    client.token_enc = encrypt_token(raw_token)
     await db.commit()
     await db.refresh(client)
     resp = ClientResponse.model_validate(client)
@@ -389,6 +438,7 @@ async def client_portal_auth(
     Authenticates a KianGate Client using a one-way SHA-256 hashed token.
     Never exposes raw vless:// links to browsers or external V2Ray apps.
     """
+    _check_rate_limit(request)
     if request.headers.get("X-KianGate-Client") != "1":
         raise HTTPException(
             status_code=403,
@@ -432,6 +482,7 @@ async def client_portal_auth(
         "username": client.username,
         "xray_uuid": client.uuid,
         "session_id": session_id,
+        "tls_enabled": (settings.data_path / "cert.pem").is_file(),
         "enabled": client.enabled,
         "revoked_reason": client.revoked_reason,
         "quota_mb": quota_mb,
@@ -457,6 +508,7 @@ async def client_portal_heartbeat(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
+    _check_rate_limit(request)
     if request.headers.get("X-KianGate-Client") != "1":
         raise HTTPException(status_code=403, detail="Forbidden")
     token_hash = hashlib.sha256(payload.token.strip().encode("utf-8")).hexdigest()
@@ -478,6 +530,7 @@ async def client_portal_logout(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
+    _check_rate_limit(request)
     if request.headers.get("X-KianGate-Client") != "1":
         raise HTTPException(status_code=403, detail="Forbidden")
     token_hash = hashlib.sha256(payload.token.strip().encode("utf-8")).hexdigest()

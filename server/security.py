@@ -1,12 +1,30 @@
+import base64
 import hashlib
 import hmac
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from cryptography.fernet import Fernet
 import jwt
 
 from server.config import settings
+
+
+def _fernet() -> Fernet:
+    key_bytes = hashlib.sha256(settings.JWT_SECRET.encode("utf-8")).digest()
+    return Fernet(base64.urlsafe_b64encode(key_bytes))
+
+
+def encrypt_token(raw_token: str) -> str:
+    return _fernet().encrypt(raw_token.encode("utf-8")).decode("ascii")
+
+
+def decrypt_token(token_enc: str) -> Optional[str]:
+    try:
+        return _fernet().decrypt(token_enc.encode("ascii")).decode("utf-8")
+    except Exception:
+        return None
 
 
 def hash_password(password: str) -> str:

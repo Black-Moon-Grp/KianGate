@@ -96,6 +96,7 @@ class ClientRunner:
         self.routing_mode: str = "smart"  # "smart" (Iran direct, foreign proxy) | "direct_all" (bypass all)
         self.shell_proxy_enabled: bool = False
         self.system_proxy_enabled: bool = False
+        self.tls_enabled: bool = False
         self.portal_data: Optional[dict[str, Any]] = None
         self.exits_internal: list[dict[str, Any]] = []
         self._hb_task: Optional[asyncio.Task] = None
@@ -112,6 +113,7 @@ class ClientRunner:
             self.session_id = data.get("session_id", "")
             self.routing_mode = data.get("routing_mode", "smart")
             self.shell_proxy_enabled = bool(data.get("shell_proxy_enabled", False))
+            self.tls_enabled = bool(data.get("tls_enabled", False))
             self.active_exit_id = data.get("active_exit_id")
             self.exits_internal = data.get("exits_internal", [])
             self.portal_data = data.get("portal_data")
@@ -130,6 +132,7 @@ class ClientRunner:
                     "session_id": self.session_id,
                     "routing_mode": self.routing_mode,
                     "shell_proxy_enabled": self.shell_proxy_enabled,
+                    "tls_enabled": self.tls_enabled,
                     "active_exit_id": self.active_exit_id,
                     "portal_data": self.portal_data,
                     "exits_internal": self.exits_internal,
@@ -161,7 +164,7 @@ class ClientRunner:
             self.system_proxy_enabled = False
         if notify_server and self.server_url and self.client_token and self.session_id:
             try:
-                async with httpx.AsyncClient(timeout=4.0) as client:
+                async with httpx.AsyncClient(timeout=4.0, verify=False) as client:
                     await client.post(
                         f"{self.server_url}/api/client-portal/logout",
                         json={"token": self.client_token, "session_id": self.session_id},
@@ -181,7 +184,7 @@ class ClientRunner:
             if not self.is_connected:
                 break
             try:
-                async with httpx.AsyncClient(timeout=6.0) as client:
+                async with httpx.AsyncClient(timeout=6.0, verify=False) as client:
                     r = await client.post(
                         f"{self.server_url}/api/client-portal/heartbeat",
                         json={"token": self.client_token, "session_id": self.session_id},
@@ -237,7 +240,11 @@ class ClientRunner:
                             "users": [{"id": self.xray_uuid, "encryption": "none"}],
                         }]
                     },
-                    "streamSettings": {"network": "tcp", "security": "none"},
+                    "streamSettings": (
+                        {"network": "tcp", "security": "tls", "tlsSettings": {"allowInsecure": True}}
+                        if self.tls_enabled
+                        else {"network": "tcp", "security": "none"}
+                    ),
                 },
                 {"tag": "direct", "protocol": "freedom"},
             ],
@@ -341,7 +348,11 @@ async def _test_single_exit(ex: dict[str, Any], client_uuid: str, sem: asyncio.S
             "outbounds": [{
                 "protocol": "vless",
                 "settings": {"vnext": [{"address": ex["server_host"], "port": int(ex["exit_port"]), "users": [{"id": client_uuid, "encryption": "none"}]}]},
-                "streamSettings": {"network": "tcp", "security": "none"},
+                "streamSettings": (
+                    {"network": "tcp", "security": "tls", "tlsSettings": {"allowInsecure": True}}
+                    if runner.tls_enabled
+                    else {"network": "tcp", "security": "none"}
+                ),
             }],
         }
         proc: Optional[asyncio.subprocess.Process] = None
@@ -487,7 +498,7 @@ async def fetch_portal(payload: ConnectPortalRequest):
     tok = payload.client_uuid.strip()
     url = f"{srv}/api/client-portal/auth"
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=10.0, verify=False) as client:
             r = await client.post(
                 url,
                 json={"token": tok, "device_id": runner.device_id},
@@ -505,6 +516,7 @@ async def fetch_portal(payload: ConnectPortalRequest):
     runner.client_token = tok
     runner.xray_uuid = data.get("xray_uuid", "")
     runner.session_id = data.get("session_id", "")
+    runner.tls_enabled = bool(data.get("tls_enabled", False))
     runner.exits_internal = data.get("exits", [])
     runner.portal_data = data
     runner.save_state()

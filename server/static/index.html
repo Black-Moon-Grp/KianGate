@@ -185,6 +185,7 @@
                 </td>
                 <td class="px-4 py-3 text-xs text-slate-400" x-text="c.expires_at ? formatTime(c.expires_at) : 'Never'"></td>
                 <td class="px-4 py-3 text-right space-x-1">
+                  <button @click="viewToken(c)" class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 rounded text-xs text-white">View Token</button>
                   <button @click="regenerateToken(c)" class="px-2.5 py-1 bg-cyan-600 hover:bg-cyan-500 rounded text-xs text-white">New Token</button>
                   <button @click="resetTraffic(c.id)" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-xs">Reset</button>
                   <button @click="toggleClient(c)" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-xs" x-text="c.enabled ? 'Disable' : 'Enable'"></button>
@@ -261,6 +262,29 @@
             resizer.classList.add('resizing');
             document.addEventListener('mousemove', onMove);
             document.addEventListener('mouseup', onUp);
+          });
+
+          // Click-to-sort ascending / descending
+          th.style.cursor = 'pointer';
+          th.addEventListener('click', (e) => {
+            if (e.target.classList.contains('col-resizer')) return;
+            const tbody = table.querySelector('tbody');
+            if (!tbody) return;
+            const idx = Array.from(th.parentNode.children).indexOf(th);
+            const asc = th.dataset.sortDir !== 'asc';
+            th.dataset.sortDir = asc ? 'asc' : 'desc';
+            const rows = Array.from(tbody.querySelectorAll('tr'));
+            rows.sort((a, b) => {
+              const av = (a.children[idx]?.innerText || '').trim();
+              const bv = (b.children[idx]?.innerText || '').trim();
+              const an = parseFloat(av.replace(/[^0-9.-]/g, ''));
+              const bn = parseFloat(bv.replace(/[^0-9.-]/g, ''));
+              if (!isNaN(an) && !isNaN(bn) && /^\d/.test(av) && /^\d/.test(bv)) {
+                return asc ? an - bn : bn - an;
+              }
+              return asc ? av.localeCompare(bv) : bv.localeCompare(av);
+            });
+            rows.forEach(r => tbody.appendChild(r));
           });
         });
       });

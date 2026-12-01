@@ -79,11 +79,27 @@ class KianGateXrayEngine:
             routing_rules.append({"type": "field", "ip": bypass_ips, "outboundTag": "direct"})
             routing_rules.append({"type": "field", "domain": bypass_domains, "outboundTag": "direct"})
 
+            cert_path = settings.data_path / "cert.pem"
+            key_path = settings.data_path / "key.pem"
+            tls_enabled = cert_path.is_file() and key_path.is_file()
+
             inbound_tags: list[str] = []
             for ex in exits:
                 in_tag = f"in-exit-{ex.id}"
                 out_tag = f"exit-{ex.id}"
                 inbound_tags.append(in_tag)
+
+                stream_cfg = {"network": "tcp", "security": "none"}
+                if tls_enabled:
+                    stream_cfg = {
+                        "network": "tcp",
+                        "security": "tls",
+                        "tlsSettings": {
+                            "certificates": [
+                                {"certificateFile": cert_path.as_posix(), "keyFile": key_path.as_posix()}
+                            ]
+                        },
+                    }
 
                 inbounds.append({
                     "tag": in_tag,
@@ -91,7 +107,7 @@ class KianGateXrayEngine:
                     "port": ex.exit_port,
                     "protocol": "vless",
                     "settings": {"clients": vless_clients, "decryption": "none"},
-                    "streamSettings": {"network": "tcp", "security": "none"},
+                    "streamSettings": stream_cfg,
                     "sniffing": {"enabled": True, "destOverride": ["http", "tls", "quic"]},
                 })
 

@@ -46,6 +46,7 @@ class ClientAccount(Base):
     email: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
     uuid: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
     token_hash: Mapped[Optional[str]] = mapped_column(String(128), unique=True, nullable=True, index=True)
+    token_enc: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     active_device_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     active_session_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)

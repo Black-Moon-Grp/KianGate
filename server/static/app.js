@@ -119,6 +119,13 @@ function app() {
       catch (e) { this.notify(e.message, 'error'); }
     },
 
+    async viewToken(c) {
+      try {
+        const res = await (await this.api(`/api/clients/${c.id}/token`)).json();
+        this.modal = { open: true, username: res.username, uuid: res.client_token };
+      } catch (e) { this.notify(e.message, 'error'); }
+    },
+
     async regenerateToken(c) {
       try {
         const res = await (await this.api(`/api/clients/${c.id}/regenerate-token`, { method: 'POST' })).json();
