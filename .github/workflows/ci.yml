@@ -27,7 +27,7 @@ jobs:
         run: python -m compileall -q server client tests
 
       - name: Run unit & security tests
-        run: pytest -v tests/
+        run: python -m pytest -v tests/
 
       - name: Static security scan (Bandit)
         run: bandit -r server client -ll -ii
