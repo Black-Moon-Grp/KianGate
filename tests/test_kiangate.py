@@ -14,7 +14,7 @@ os.environ["DATA_DIR"] = _TMP_DIR
 os.environ["JWT_SECRET"] = "test-secret-key-for-ci-pipeline-32chars"
 os.environ["XRAY_BIN"] = "/nonexistent/xray"
 
-from server.link_parser import parse_link
+from server.link_parser import parse_link, parse_links_bulk
 from server.main import app
 from server.security import (
     create_access_token,
@@ -54,6 +54,10 @@ def test_link_parser_valid_and_invalid():
 
     with pytest.raises(ValueError):
         parse_link("http://not-a-v2ray-link.com")
+
+    parsed, errs = parse_links_bulk("\n\n   \n# comment\n\nvless://11111111-1111-1111-1111-111111111111@1.2.3.4:443#N1\n\n")
+    assert len(parsed) == 1
+    assert len(errs) == 0
 
 
 def test_owasp_headers_and_client_security():

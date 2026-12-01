@@ -204,7 +204,7 @@ def parse_links_bulk(text: str) -> tuple[list[ParsedOutbound], list[str]]:
     parsed_list: list[ParsedOutbound] = []
     errors: list[str] = []
     for idx, raw_line in enumerate(text.splitlines(), start=1):
-        line = raw_line.strip()
+        line = raw_line.replace("\u200b", "").replace("\ufeff", "").strip()
         if not line or line.startswith("#"):
             continue
         try:

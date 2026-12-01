@@ -139,6 +139,10 @@ class KianGateXrayEngine:
             tmp_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
             tmp_path.replace(settings.xray_config_path)
 
+            if not os.path.isfile(settings.XRAY_BIN):
+                logger.warning("Xray binary not found at %s; skipping process start", settings.XRAY_BIN)
+                return
+
             await self.stop()
             env = os.environ.copy()
             env["XRAY_LOCATION_ASSET"] = settings.XRAY_ASSETS_DIR

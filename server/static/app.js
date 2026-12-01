@@ -72,8 +72,21 @@ function app() {
     async loadClients() { try { this.clients = await (await this.api('/api/clients')).json(); } catch {} },
 
     async importExits() {
+      const cleanedLinks = (this.importForm.links_text || '')
+        .split(/\r?\n/)
+        .map(l => l.trim())
+        .filter(Boolean)
+        .join('\n');
+      const subUrl = (this.importForm.subscription_url || '').trim();
+      if (!cleanedLinks && !subUrl) {
+        this.notify('Please enter at least one config link or subscription URL', 'error');
+        return;
+      }
       try {
-        const res = await (await this.api('/api/exits/import', { method: 'POST', body: JSON.stringify(this.importForm) })).json();
+        const res = await (await this.api('/api/exits/import', {
+          method: 'POST',
+          body: JSON.stringify({ links_text: cleanedLinks || null, subscription_url: subUrl || null }),
+        })).json();
         this.importForm = { subscription_url: '', links_text: '' };
         this.notify(`Imported ${res.imported} exits (${res.skipped_duplicates} duplicates)`);
         await this.refreshAll();
