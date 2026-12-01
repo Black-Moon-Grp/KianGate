@@ -494,23 +494,42 @@ async def stop_client_service():
 
 @app.post("/api/fetch-portal")
 async def fetch_portal(payload: ConnectPortalRequest):
-    srv = payload.server_url.strip().rstrip("/")
+    raw_srv = payload.server_url.strip().rstrip("/")
     tok = payload.client_uuid.strip()
-    url = f"{srv}/api/client-portal/auth"
-    try:
-        async with httpx.AsyncClient(timeout=10.0, verify=False) as client:
-            r = await client.post(
-                url,
-                json={"token": tok, "device_id": runner.device_id},
-                headers={"X-KianGate-Client": "1"},
-            )
-            if r.status_code != 200:
+
+    candidates: list[str] = []
+    if raw_srv.startswith(("https://", "http://")):
+        candidates.append(raw_srv)
+        alt = raw_srv.replace("http://", "https://", 1) if raw_srv.startswith("http://") else raw_srv.replace("https://", "http://", 1)
+        candidates.append(alt)
+    else:
+        candidates.extend([f"https://{raw_srv}", f"http://{raw_srv}"])
+
+    last_exc: Optional[Exception] = None
+    data = None
+    srv = candidates[0]
+    for cand in candidates:
+        url = f"{cand}/api/client-portal/auth"
+        try:
+            async with httpx.AsyncClient(timeout=10.0, verify=False) as client:
+                r = await client.post(
+                    url,
+                    json={"token": tok, "device_id": runner.device_id},
+                    headers={"X-KianGate-Client": "1"},
+                )
+                if r.status_code == 200:
+                    data = r.json()
+                    srv = cand
+                    break
                 raise HTTPException(status_code=r.status_code, detail=r.text)
-            data = r.json()
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Cannot reach KianGate server: {exc}")
+        except HTTPException:
+            raise
+        except Exception as exc:
+            last_exc = exc
+            continue
+
+    if data is None:
+        raise HTTPException(status_code=502, detail=f"Cannot reach KianGate server: {last_exc}")
 
     runner.server_url = srv
     runner.client_token = tok
