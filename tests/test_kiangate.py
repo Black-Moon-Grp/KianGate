@@ -71,6 +71,17 @@ def test_owasp_headers_and_client_security():
         jwt_tok = login.json()["access_token"]
         headers = {"Authorization": f"Bearer {jwt_tok}"}
 
+        # Test importing and deleting an exit config
+        imp = client.post(
+            "/api/exits/import",
+            json={"links_text": "vless://11111111-1111-1111-1111-111111111111@1.2.3.4:443?type=tcp&security=none#CIExit"},
+            headers=headers,
+        )
+        assert imp.status_code == 200
+        assert imp.json()["imported"] == 1
+        del_all = client.delete("/api/exits/all", headers=headers)
+        assert del_all.status_code == 200
+
         # Create client & verify View Token returns exact token
         c = client.post("/api/clients", json={"username": "ci_user", "quota_mb": 500, "expires_in_days": 7}, headers=headers)
         assert c.status_code == 200
