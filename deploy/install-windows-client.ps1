@@ -25,8 +25,9 @@ $VenvPython = Join-Path $VenvDir "Scripts\python.exe"
 if (-not (Test-Path $VenvPython)) {
     python -m venv $VenvDir
 }
-& $VenvPython -m pip install --upgrade pip
-& $VenvPython -m pip install fastapi uvicorn "httpx[socks]" pydantic
+$env:NO_PROXY = "*"
+& $VenvPython -m pip install --no-cache-dir fastapi uvicorn "httpx[socks]" pydantic
+if ($LASTEXITCODE -ne 0) { throw "Failed to install Python dependencies" }
 
 Write-Host "[4/4] Creating start and stop scripts..." -ForegroundColor Cyan
 $StartBat = @"
