@@ -40,6 +40,7 @@ class ConnectPortalRequest(BaseModel):
 
 class TestExitsRequest(BaseModel):
     measure_speed: bool = False
+    exit_ids: Optional[list[int]] = None
 
 
 class ActivateExitRequest(BaseModel):
@@ -554,9 +555,16 @@ async def test_exits(payload: TestExitsRequest):
     if runner.test_running:
         return {"status": "already_running", "total": runner.test_total}
 
+    targets = runner.exits_internal
+    if payload.exit_ids:
+        id_set = {int(i) for i in payload.exit_ids}
+        targets = [ex for ex in runner.exits_internal if int(ex["id"]) in id_set]
+    if not targets:
+        raise HTTPException(status_code=400, detail="No matching exits selected")
+
     runner.test_running = True
     runner.test_done = 0
-    runner.test_total = len(runner.exits_internal)
+    runner.test_total = len(targets)
     runner.test_results = {}
 
     async def _run_batch():
@@ -570,7 +578,7 @@ async def test_exits(payload: TestExitsRequest):
             runner.test_done += 1
 
         try:
-            await asyncio.gather(*[_one(ex) for ex in runner.exits_internal])
+            await asyncio.gather(*[_one(ex) for ex in targets])
         except asyncio.CancelledError:
             pass
         finally:

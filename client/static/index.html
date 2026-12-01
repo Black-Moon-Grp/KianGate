@@ -129,12 +129,10 @@
         </div>
         <div class="flex flex-wrap gap-2 items-center">
           <span x-show="testing" class="text-xs text-cyan-300 font-mono" x-text="`Testing ${testDone}/${testTotal}...`"></span>
-          <button @click="testAll(false)" :disabled="testing" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 rounded-lg text-xs text-white">
-            Test Ping
-          </button>
-          <button @click="testAll(true)" :disabled="testing" class="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 rounded-lg text-xs text-white">
-            Test Ping + Speed
-          </button>
+          <button @click="testAll(false)" :disabled="testing" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 rounded-lg text-xs text-white"
+                  x-text="selectedExits.length > 0 ? `Test Ping (${selectedExits.length})` : 'Test Ping (All)'"></button>
+          <button @click="testAll(true)" :disabled="testing" class="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 rounded-lg text-xs text-white"
+                  x-text="selectedExits.length > 0 ? `Test Speed (${selectedExits.length})` : 'Test Ping + Speed'"></button>
           <button x-show="testing" @click="stopTest()" class="px-3 py-1.5 bg-red-700 hover:bg-red-600 rounded-lg text-xs text-white">
             Stop Test
           </button>
@@ -146,22 +144,25 @@
         <table class="w-full text-left text-sm table-fixed">
           <thead class="bg-slate-950/60 text-slate-400 text-xs uppercase">
             <tr>
-              <th class="px-3 py-2.5 w-[44%]">Exit</th>
-              <th class="px-3 py-2.5 w-[12%]">Protocol</th>
-              <th class="px-3 py-2.5 w-[14%]">Client Ping</th>
-              <th class="px-3 py-2.5 w-[14%]">Speed</th>
-              <th class="px-3 py-2.5 w-[16%] text-right">Action</th>
+              <th class="px-2 py-2.5 w-[38px]"><input type="checkbox" @change="toggleSelectAll($event.target.checked)" /></th>
+              <th class="px-3 py-2.5 w-[40%]">Exit</th>
+              <th class="px-3 py-2.5 w-[11%]">Protocol</th>
+              <th class="px-3 py-2.5 w-[13%]">Client Ping</th>
+              <th class="px-3 py-2.5 w-[13%]">Speed</th>
+              <th class="px-3 py-2.5 w-[19%] text-right">Action</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-800">
             <template x-for="ex in filteredExits()" :key="ex.id">
               <tr class="hover:bg-slate-800/30">
+                <td class="px-2 py-2.5"><input type="checkbox" :value="ex.id" x-model="selectedExits" /></td>
                 <td class="px-3 py-2.5 font-medium text-white truncate" x-text="ex.name"></td>
                 <td class="px-3 py-2.5 uppercase text-xs font-mono text-slate-400" x-text="ex.protocol"></td>
                 <td class="px-3 py-2.5 font-mono text-xs" :class="ex.alive ? 'text-emerald-400' : (ex.alive === false ? 'text-red-400' : 'text-slate-500')"
                     x-text="ex.latency_ms ? ex.latency_ms + ' ms' : (ex.alive === false ? 'Failed' : '-')"></td>
                 <td class="px-3 py-2.5 font-mono text-xs" x-text="ex.speed_mbps ? ex.speed_mbps + ' Mbps' : '-'"></td>
-                <td class="px-3 py-2.5 text-right">
+                <td class="px-3 py-2.5 text-right space-x-1">
+                  <button @click="testSingle(ex.id)" :disabled="testing" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 rounded text-xs text-slate-200">Test</button>
                   <button @click="connect(ex)" class="px-3 py-1 rounded text-xs text-white"
                           :class="status.active_exit_id === ex.id ? 'bg-emerald-600' : 'bg-indigo-600 hover:bg-indigo-500'"
                           x-text="status.active_exit_id === ex.id ? 'Connected' : 'Connect'"></button>
@@ -186,6 +187,7 @@
         clientUuid: '',
         portal: null,
         exits: [],
+        selectedExits: [],
         exitSearch: '',
         showAllExits: false,
         testing: false,
@@ -231,13 +233,22 @@
           setTimeout(initResizableTables, 150);
         },
 
-        async testAll(measureSpeed) {
+        toggleSelectAll(checked) {
+          this.selectedExits = checked ? this.filteredExits().map(e => String(e.id)) : [];
+        },
+
+        async testSingle(id) {
+          await this.testAll(true, [id]);
+        },
+
+        async testAll(measureSpeed, overrideIds = null) {
+          const ids = overrideIds || (this.selectedExits.length > 0 ? this.selectedExits.map(Number) : null);
           this.testing = true;
           this.testDone = 0;
-          this.testTotal = this.exits.length;
+          this.testTotal = ids ? ids.length : this.exits.length;
           await fetch('/api/test-exits', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ measure_speed: measureSpeed }),
+            body: JSON.stringify({ measure_speed: measureSpeed, exit_ids: ids }),
           });
           if (this._testPoller) clearInterval(this._testPoller);
           this._testPoller = setInterval(async () => {
