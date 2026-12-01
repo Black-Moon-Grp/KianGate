@@ -106,28 +106,48 @@
         <button @click="importExits()" class="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 rounded-lg text-sm font-medium text-white">Import &amp; Mount Exits</button>
       </div>
 
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-3">
+          <input type="text" x-model="exitSearch" placeholder="Filter exits by name or protocol..."
+                 class="px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-white w-64" />
+          <span class="text-xs text-slate-400" x-text="`${selectedExits.length} selected`"></span>
+        </div>
+        <div class="flex gap-2">
+          <button x-show="selectedExits.length > 0" @click="bulkDeleteExits()"
+                  class="px-3 py-1.5 bg-red-700 hover:bg-red-600 rounded-lg text-xs font-medium text-white">
+            Delete Selected (<span x-text="selectedExits.length"></span>)
+          </button>
+          <button x-show="exits.length > 0" @click="deleteAllExits()"
+                  class="px-3 py-1.5 bg-red-900/60 hover:bg-red-800 border border-red-800 rounded-lg text-xs text-red-200">
+            Delete All Exits
+          </button>
+        </div>
+      </div>
+
       <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto">
-        <table class="w-full text-left text-sm">
+        <table class="w-full text-left text-sm table-fixed">
           <thead class="bg-slate-950/60 text-slate-400 text-xs uppercase">
             <tr>
-              <th class="px-4 py-3">Status</th>
-              <th class="px-4 py-3">Exit Name</th>
-              <th class="px-4 py-3">Protocol</th>
-              <th class="px-4 py-3">Upstream</th>
-              <th class="px-4 py-3">Client Port</th>
-              <th class="px-4 py-3 text-right">Actions</th>
+              <th class="px-3 py-3 w-[44px]"><input type="checkbox" @change="toggleSelectAllExits($event.target.checked)" /></th>
+              <th class="px-4 py-3 w-[100px]">Status</th>
+              <th class="px-4 py-3 w-[34%]">Exit Name</th>
+              <th class="px-4 py-3 w-[100px]">Protocol</th>
+              <th class="px-4 py-3 w-[22%]">Upstream</th>
+              <th class="px-4 py-3 w-[100px]">Client Port</th>
+              <th class="px-4 py-3 w-[130px] text-right">Actions</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-800">
-            <template x-for="e in exits" :key="e.id">
+            <template x-for="e in filteredExits()" :key="e.id">
               <tr class="hover:bg-slate-800/30">
+                <td class="px-3 py-3"><input type="checkbox" :value="e.id" x-model="selectedExits" /></td>
                 <td class="px-4 py-3">
                   <span x-show="e.enabled" class="px-2 py-0.5 text-xs rounded-full bg-emerald-900/60 text-emerald-300">Mounted</span>
                   <span x-show="!e.enabled" class="px-2 py-0.5 text-xs rounded-full bg-slate-800 text-slate-400">Disabled</span>
                 </td>
-                <td class="px-4 py-3 font-medium text-white" x-text="e.name"></td>
+                <td class="px-4 py-3 font-medium text-white truncate" x-text="e.name"></td>
                 <td class="px-4 py-3 uppercase text-xs font-mono text-slate-300" x-text="e.protocol"></td>
-                <td class="px-4 py-3 font-mono text-xs text-slate-400" x-text="e.address + ':' + e.port"></td>
+                <td class="px-4 py-3 font-mono text-xs text-slate-400 truncate" x-text="e.address + ':' + e.port"></td>
                 <td class="px-4 py-3 font-mono text-xs text-cyan-300" x-text="e.exit_port"></td>
                 <td class="px-4 py-3 text-right space-x-1">
                   <button @click="toggleExit(e.id)" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-xs" x-text="e.enabled ? 'Disable' : 'Enable'"></button>
@@ -137,6 +157,11 @@
             </template>
           </tbody>
         </table>
+      </div>
+      <div x-show="exits.length > 100 && !showAllExits" class="text-center">
+        <button @click="showAllExits = true" class="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs text-slate-300">
+          Showing top 100 — Show All (<span x-text="exits.length"></span>)
+        </button>
       </div>
     </section>
 

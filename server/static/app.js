@@ -6,6 +6,9 @@ function app() {
     loginForm: { username: 'admin', password: '' },
     overview: { xray_running: false, public_host: '', total_exits: 0, enabled_exits: 0, total_clients: 0, active_clients: 0, total_traffic_bytes: 0 },
     exits: [],
+    exitSearch: '',
+    showAllExits: false,
+    selectedExits: [],
     clients: [],
     importForm: { subscription_url: '', links_text: '' },
     clientForm: { username: '', quota_mb: 0, expires_in_days: 30 },
@@ -85,6 +88,39 @@ function app() {
     async deleteExit(id) {
       try { await this.api(`/api/exits/${id}`, { method: 'DELETE' }); await this.refreshAll(); }
       catch (e) { this.notify(e.message, 'error'); }
+    },
+
+    filteredExits() {
+      const q = (this.exitSearch || '').trim().toLowerCase();
+      const list = q ? this.exits.filter(e => e.name.toLowerCase().includes(q) || e.protocol.toLowerCase().includes(q) || e.address.toLowerCase().includes(q)) : this.exits;
+      return (this.showAllExits || q) ? list : list.slice(0, 100);
+    },
+
+    toggleSelectAllExits(checked) {
+      this.selectedExits = checked ? this.filteredExits().map(e => String(e.id)) : [];
+    },
+
+    async bulkDeleteExits() {
+      if (!this.selectedExits.length) return;
+      if (!confirm(`Delete ${this.selectedExits.length} selected exits?`)) return;
+      try {
+        const res = await (await this.api('/api/exits/bulk-delete', {
+          method: 'POST', body: JSON.stringify({ ids: this.selectedExits.map(Number) }),
+        })).json();
+        this.selectedExits = [];
+        this.notify(`Deleted ${res.deleted} exits`);
+        await this.refreshAll();
+      } catch (e) { this.notify(e.message, 'error'); }
+    },
+
+    async deleteAllExits() {
+      if (!confirm(`Delete ALL ${this.exits.length} exits from server?`)) return;
+      try {
+        const res = await (await this.api('/api/exits/all', { method: 'DELETE' })).json();
+        this.selectedExits = [];
+        this.notify(`Deleted ${res.deleted} exits`);
+        await this.refreshAll();
+      } catch (e) { this.notify(e.message, 'error'); }
     },
 
     async createClient() {

@@ -287,6 +287,31 @@ async def toggle_exit(exit_id: int, _: AdminUser = Depends(get_admin), db: Async
     return row
 
 
+@app.delete("/api/exits/all")
+async def delete_all_exits(_: AdminUser = Depends(get_admin), db: AsyncSession = Depends(get_db)):
+    from sqlalchemy import delete as sql_delete
+    res = await db.execute(sql_delete(ExitConfig))
+    await db.commit()
+    await xray_engine.build_and_reload()
+    return {"deleted": res.rowcount or 0}
+
+
+@app.post("/api/exits/bulk-delete")
+async def bulk_delete_exits(
+    payload: dict,
+    _: AdminUser = Depends(get_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    from sqlalchemy import delete as sql_delete
+    ids = [int(i) for i in payload.get("ids", []) if str(i).isdigit()]
+    if not ids:
+        return {"deleted": 0}
+    res = await db.execute(sql_delete(ExitConfig).where(ExitConfig.id.in_(ids)))
+    await db.commit()
+    await xray_engine.build_and_reload()
+    return {"deleted": res.rowcount or 0}
+
+
 @app.delete("/api/exits/{exit_id}")
 async def delete_exit(exit_id: int, _: AdminUser = Depends(get_admin), db: AsyncSession = Depends(get_db)):
     row = await db.get(ExitConfig, exit_id)
