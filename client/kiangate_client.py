@@ -15,8 +15,18 @@ import httpx
 from pydantic import BaseModel
 import uvicorn
 
-XRAY_BIN = os.environ.get("XRAY_BIN", "/usr/local/bin/xray")
-XRAY_ASSETS_DIR = os.environ.get("XRAY_ASSETS_DIR", "/usr/local/share/xray")
+XRAY_BIN = os.environ.get(
+    "XRAY_BIN",
+    str(Path(__file__).resolve().parent.parent / "bin" / ("xray.exe" if os.name == "nt" else "xray"))
+    if (Path(__file__).resolve().parent.parent / "bin" / ("xray.exe" if os.name == "nt" else "xray")).is_file()
+    else ("xray.exe" if os.name == "nt" else "/usr/local/bin/xray"),
+)
+XRAY_ASSETS_DIR = os.environ.get(
+    "XRAY_ASSETS_DIR",
+    str(Path(__file__).resolve().parent.parent / "bin")
+    if (Path(__file__).resolve().parent.parent / "bin" / "geoip.dat").is_file()
+    else "/usr/local/share/xray",
+)
 CLIENT_STATIC = Path(__file__).resolve().parent / "static"
 LOCAL_SOCKS_PORT = int(os.environ.get("CLIENT_SOCKS_PORT", "10808"))
 LOCAL_HTTP_PORT = int(os.environ.get("CLIENT_HTTP_PORT", "10809"))
@@ -40,7 +50,33 @@ class RoutingModeRequest(BaseModel):
     mode: str  # "smart" | "direct_all"
 
 
+def _set_windows_system_proxy(enable: bool) -> bool:
+    if os.name != "nt":
+        return False
+    try:
+        import winreg
+        key_path = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.SetValueEx(key, "ProxyEnable", 0, winreg.REG_DWORD, 1 if enable else 0)
+            if enable:
+                winreg.SetValueEx(key, "ProxyServer", 0, winreg.REG_SZ, f"127.0.0.1:{LOCAL_HTTP_PORT}")
+                winreg.SetValueEx(
+                    key,
+                    "ProxyOverride",
+                    0,
+                    winreg.REG_SZ,
+                    "localhost;127.*;10.*;172.16.*;192.168.*;*.ir;<local>",
+                )
+        return True
+    except Exception:
+        return False
+
+
 class ShellProxyRequest(BaseModel):
+    enabled: bool
+
+
+class SystemProxyRequest(BaseModel):
     enabled: bool
 
 
@@ -59,6 +95,7 @@ class ClientRunner:
         self.session_id: str = ""
         self.routing_mode: str = "smart"  # "smart" (Iran direct, foreign proxy) | "direct_all" (bypass all)
         self.shell_proxy_enabled: bool = False
+        self.system_proxy_enabled: bool = False
         self.portal_data: Optional[dict[str, Any]] = None
         self.exits_internal: list[dict[str, Any]] = []
         self._hb_task: Optional[asyncio.Task] = None
@@ -119,6 +156,9 @@ class ClientRunner:
         self.proc = None
         self.active_exit_id = None
         self.active_exit_name = None
+        if self.system_proxy_enabled:
+            _set_windows_system_proxy(False)
+            self.system_proxy_enabled = False
         if notify_server and self.server_url and self.client_token and self.session_id:
             try:
                 async with httpx.AsyncClient(timeout=4.0) as client:
@@ -361,6 +401,8 @@ async def get_saved_state():
             "active_exit_name": runner.active_exit_name,
             "routing_mode": runner.routing_mode,
             "shell_proxy_enabled": runner.shell_proxy_enabled,
+            "system_proxy_enabled": runner.system_proxy_enabled,
+            "is_windows": os.name == "nt",
             "socks_proxy": f"127.0.0.1:{LOCAL_SOCKS_PORT}",
             "http_proxy": f"127.0.0.1:{LOCAL_HTTP_PORT}",
         },
@@ -375,6 +417,8 @@ async def status():
         "active_exit_name": runner.active_exit_name,
         "routing_mode": runner.routing_mode,
         "shell_proxy_enabled": runner.shell_proxy_enabled,
+        "system_proxy_enabled": runner.system_proxy_enabled,
+        "is_windows": os.name == "nt",
         "socks_proxy": f"127.0.0.1:{LOCAL_SOCKS_PORT}",
         "http_proxy": f"127.0.0.1:{LOCAL_HTTP_PORT}",
     }
@@ -413,6 +457,28 @@ async def set_shell_proxy(payload: ShellProxyRequest):
             encoding="utf-8",
         )
     return {"shell_proxy_enabled": runner.shell_proxy_enabled, "env_file": str(env_file)}
+
+
+@app.post("/api/system-proxy")
+async def set_system_proxy(payload: SystemProxyRequest):
+    ok = _set_windows_system_proxy(payload.enabled)
+    if not ok and os.name == "nt":
+        raise HTTPException(status_code=500, detail="Failed to update Windows Internet Settings")
+    runner.system_proxy_enabled = payload.enabled if os.name == "nt" else False
+    runner.save_state()
+    return {"system_proxy_enabled": runner.system_proxy_enabled}
+
+
+@app.post("/api/stop-service")
+async def stop_client_service():
+    await runner.disconnect()
+
+    async def _delayed_exit():
+        await asyncio.sleep(0.5)
+        os._exit(0)
+
+    asyncio.create_task(_delayed_exit())
+    return {"status": "stopping"}
 
 
 @app.post("/api/fetch-portal")
