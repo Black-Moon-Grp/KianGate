@@ -74,6 +74,7 @@ jobs:
 
   publish-release:
     needs: [build-android-apk, build-ios-ipa]
+    if: always() && (needs.build-android-apk.result == 'success' || needs.build-ios-ipa.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

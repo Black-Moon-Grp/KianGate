@@ -10,6 +10,10 @@ targets:
       - path: KianGate
     entitlements:
       path: KianGate/KianGate.entitlements
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: KianGate
     dependencies:
       - target: PacketTunnel
   PacketTunnel:
