@@ -98,6 +98,7 @@ class ClientRunner:
         self.shell_proxy_enabled: bool = False
         self.system_proxy_enabled: bool = False
         self.tls_enabled: bool = False
+        self.tls_cert_sha256: str = ""
         self.portal_data: Optional[dict[str, Any]] = None
         self.exits_internal: list[dict[str, Any]] = []
         self._hb_task: Optional[asyncio.Task] = None
@@ -120,6 +121,7 @@ class ClientRunner:
             self.routing_mode = data.get("routing_mode", "smart")
             self.shell_proxy_enabled = bool(data.get("shell_proxy_enabled", False))
             self.tls_enabled = bool(data.get("tls_enabled", False))
+            self.tls_cert_sha256 = data.get("tls_cert_sha256", "")
             self.active_exit_id = data.get("active_exit_id")
             self.exits_internal = data.get("exits_internal", [])
             self.portal_data = data.get("portal_data")
@@ -139,6 +141,7 @@ class ClientRunner:
                     "routing_mode": self.routing_mode,
                     "shell_proxy_enabled": self.shell_proxy_enabled,
                     "tls_enabled": self.tls_enabled,
+                    "tls_cert_sha256": self.tls_cert_sha256,
                     "active_exit_id": self.active_exit_id,
                     "portal_data": self.portal_data,
                     "exits_internal": self.exits_internal,
@@ -247,8 +250,16 @@ class ClientRunner:
                         }]
                     },
                     "streamSettings": (
-                        {"network": "tcp", "security": "tls", "tlsSettings": {"allowInsecure": True}}
-                        if self.tls_enabled
+                        {
+                            "network": "tcp",
+                            "security": "tls",
+                            "tlsSettings": {
+                                "serverName": "KianGate",
+                                "pinnedPeerCertSha256": self.tls_cert_sha256,
+                                "verifyPeerCertByName": "KianGate",
+                            },
+                        }
+                        if self.tls_enabled and self.tls_cert_sha256
                         else {"network": "tcp", "security": "none"}
                     ),
                 },
@@ -355,8 +366,16 @@ async def _test_single_exit(ex: dict[str, Any], client_uuid: str, sem: asyncio.S
                 "protocol": "vless",
                 "settings": {"vnext": [{"address": ex["server_host"], "port": int(ex["exit_port"]), "users": [{"id": client_uuid, "encryption": "none"}]}]},
                 "streamSettings": (
-                    {"network": "tcp", "security": "tls", "tlsSettings": {"allowInsecure": True}}
-                    if runner.tls_enabled
+                    {
+                        "network": "tcp",
+                        "security": "tls",
+                        "tlsSettings": {
+                            "serverName": "KianGate",
+                            "pinnedPeerCertSha256": runner.tls_cert_sha256,
+                            "verifyPeerCertByName": "KianGate",
+                        },
+                    }
+                    if runner.tls_enabled and runner.tls_cert_sha256
                     else {"network": "tcp", "security": "none"}
                 ),
             }],
@@ -542,6 +561,7 @@ async def fetch_portal(payload: ConnectPortalRequest):
     runner.xray_uuid = data.get("xray_uuid", "")
     runner.session_id = data.get("session_id", "")
     runner.tls_enabled = bool(data.get("tls_enabled", False))
+    runner.tls_cert_sha256 = data.get("tls_cert_sha256", "")
     runner.exits_internal = data.get("exits", [])
     runner.portal_data = data
     runner.save_state()

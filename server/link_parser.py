@@ -68,10 +68,8 @@ def _build_stream_settings(params: dict[str, str], default_sni: str = "") -> dic
     fp = params.get("fp", "")
     alpn_raw = params.get("alpn", "")
     alpn = [a.strip() for a in alpn_raw.split(",") if a.strip()] if alpn_raw else []
-    allow_insecure = params.get("allowInsecure", "0") in ("1", "true", "True")
-
     if security == "tls":
-        tls_settings: dict[str, Any] = {"allowInsecure": allow_insecure}
+        tls_settings: dict[str, Any] = {}
         if sni:
             tls_settings["serverName"] = sni
         if fp:

@@ -504,11 +504,23 @@ async def client_portal_auth(
     used_mb = round(client.total_used_bytes / (1024 * 1024), 2)
     remaining_mb = max(0.0, round(quota_mb - used_mb, 2)) if quota_mb > 0 else None
 
+    cert_path = settings.data_path / "cert.pem"
+    tls_cert_sha256 = ""
+    if cert_path.is_file():
+        try:
+            from cryptography import x509
+            from cryptography.hazmat.primitives import hashes
+            cert_obj = x509.load_pem_x509_certificate(cert_path.read_bytes())
+            tls_cert_sha256 = cert_obj.fingerprint(hashes.SHA256()).hex()
+        except Exception:
+            pass
+
     return {
         "username": client.username,
         "xray_uuid": client.uuid,
         "session_id": session_id,
-        "tls_enabled": (settings.data_path / "cert.pem").is_file(),
+        "tls_enabled": cert_path.is_file(),
+        "tls_cert_sha256": tls_cert_sha256,
         "enabled": client.enabled,
         "revoked_reason": client.revoked_reason,
         "quota_mb": quota_mb,
