@@ -28,8 +28,8 @@ XRAY_ASSETS_DIR = os.environ.get(
     else "/usr/local/share/xray",
 )
 CLIENT_STATIC = Path(__file__).resolve().parent / "static"
-LOCAL_SOCKS_PORT = int(os.environ.get("CLIENT_SOCKS_PORT", "10808"))
-LOCAL_HTTP_PORT = int(os.environ.get("CLIENT_HTTP_PORT", "10809"))
+LOCAL_SOCKS_PORT = int(os.environ.get("CLIENT_SOCKS_PORT", "10818"))
+LOCAL_HTTP_PORT = int(os.environ.get("CLIENT_HTTP_PORT", "10819"))
 STATE_FILE = Path(os.environ.get("CLIENT_STATE_FILE", str(Path.home() / ".kiangate_client_state.json")))
 
 
