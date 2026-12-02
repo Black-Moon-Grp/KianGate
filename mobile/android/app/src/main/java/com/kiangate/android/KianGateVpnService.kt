@@ -11,11 +11,14 @@ import kotlinx.coroutines.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 class KianGateVpnService : VpnService() {
 
     private var vpnInterface: ParcelFileDescriptor? = null
+    private var xrayProcess: Process? = null
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var heartbeatJob: Job? = null
 
@@ -43,6 +46,9 @@ class KianGateVpnService : VpnService() {
         val token = intent.getStringExtra(EXTRA_TOKEN) ?: return START_NOT_STICKY
         val sessionId = intent.getStringExtra(EXTRA_SESSION_ID) ?: return START_NOT_STICKY
         val exitName = intent.getStringExtra(EXTRA_EXIT_NAME) ?: "KianGate"
+        val serverHost = intent.getStringExtra(EXTRA_SERVER_HOST) ?: return START_NOT_STICKY
+        val exitPort = intent.getIntExtra(EXTRA_EXIT_PORT, 21000)
+        val xrayUuid = intent.getStringExtra(EXTRA_XRAY_UUID) ?: return START_NOT_STICKY
         val certPin = intent.getStringExtra(EXTRA_CERT_PIN) ?: ""
 
         startForegroundNotification("Connected: $exitName")
@@ -51,17 +57,72 @@ class KianGateVpnService : VpnService() {
             .setSession("KianGate - $exitName")
             .addAddress("10.88.0.2", 30)
             .addDnsServer("1.1.1.1")
-            // Route non-private/non-Iran traffic through TUN; exclude this app to prevent loop
             .addRoute("0.0.0.0", 0)
             .addDisallowedApplication(packageName)
 
         vpnInterface = builder.establish()
         isRunning = true
 
-        // Note: Attach libXray / tun2socks JNI bridge here to forward vpnInterface.fd
-        // to serverHost:exitPort using xrayUuid + pinnedPeerCertSha256.
+        startNativeXray(serverHost, exitPort, xrayUuid, certPin)
         startHeartbeat(serverUrl, token, sessionId, certPin)
         return START_STICKY
+    }
+
+    private fun startNativeXray(host: String, port: Int, uuid: String, certPin: String) {
+        val xrayBin = File(applicationInfo.nativeLibraryDir, "libxray.so")
+        if (!xrayBin.exists()) return
+
+        val stream = JSONObject().apply {
+            put("network", "tcp")
+            if (certPin.isNotBlank()) {
+                put("security", "tls")
+                put("tlsSettings", JSONObject().apply {
+                    put("serverName", "KianGate")
+                    put("pinnedPeerCertSha256", certPin)
+                    put("verifyPeerCertByName", "KianGate")
+                })
+            } else {
+                put("security", "none")
+            }
+        }
+        val cfg = JSONObject().apply {
+            put("log", JSONObject().put("loglevel", "warning"))
+            put("inbounds", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("listen", "127.0.0.1"); put("port", 10818); put("protocol", "socks")
+                    put("settings", JSONObject().put("auth", "noauth").put("udp", true))
+                })
+                put(JSONObject().apply {
+                    put("listen", "127.0.0.1"); put("port", 10819); put("protocol", "http")
+                })
+            })
+            put("outbounds", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("tag", "proxy"); put("protocol", "vless")
+                    put("settings", JSONObject().put("vnext", JSONArray().put(JSONObject().apply {
+                        put("address", host); put("port", port)
+                        put("users", JSONArray().put(JSONObject().put("id", uuid).put("encryption", "none")))
+                    })))
+                    put("streamSettings", stream)
+                })
+                put(JSONObject().put("tag", "direct").put("protocol", "freedom"))
+            })
+            put("routing", JSONObject().apply {
+                put("domainStrategy", "IPIfNonMatch")
+                put("rules", JSONArray().apply {
+                    put(JSONObject().put("type", "field").put("domain", JSONArray().put("domain:.ir")).put("outboundTag", "direct"))
+                    put(JSONObject().put("type", "field").put("network", "tcp,udp").put("outboundTag", "proxy"))
+                })
+            })
+        }
+        val cfgFile = File(filesDir, "xray_android.json")
+        cfgFile.writeText(cfg.toString())
+        try {
+            xrayProcess?.destroy()
+            xrayProcess = ProcessBuilder(xrayBin.absolutePath, "run", "-c", cfgFile.absolutePath)
+                .redirectErrorStream(true)
+                .start()
+        } catch (_: Exception) {}
     }
 
     private fun startHeartbeat(serverUrl: String, token: String, sessionId: String, certPin: String) {
@@ -120,6 +181,8 @@ class KianGateVpnService : VpnService() {
     private fun stopSelfClean() {
         isRunning = false
         heartbeatJob?.cancel()
+        try { xrayProcess?.destroy() } catch (_: Exception) {}
+        xrayProcess = null
         try { vpnInterface?.close() } catch (_: Exception) {}
         vpnInterface = null
         stopForeground(STOP_FOREGROUND_REMOVE)
