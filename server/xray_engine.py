@@ -31,12 +31,16 @@ def _is_valid_outbound_for_xray(out_obj: dict) -> Optional[str]:
     addr = str(vnext.get("address") or srv.get("address") or "").strip()
     if addr in ("", "0.0.0.0", "::"):
         return f"Invalid placeholder server address: {addr!r}"
-    if out_obj.get("protocol") == "vless":
-        sec = (out_obj.get("streamSettings", {}).get("security") or "none").lower()
+    proto = out_obj.get("protocol")
+    sec = (out_obj.get("streamSettings", {}).get("security") or "none").lower()
+    if proto == "vless":
         users = vnext.get("users") or [{}]
         enc = (users[0].get("encryption") or "none").lower()
         if sec in ("", "none") and enc in ("", "none") and not _is_private_host(addr):
             return "VLESS without TLS/encryption to public IP is rejected by Xray"
+    elif proto == "trojan":
+        if sec in ("", "none") and not _is_private_host(addr):
+            return "Trojan without TLS to public IP is rejected by Xray"
     return None
 
 
