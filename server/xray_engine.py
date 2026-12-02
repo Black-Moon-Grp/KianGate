@@ -19,16 +19,20 @@ logger = logging.getLogger(__name__)
 
 def _is_private_host(host: str) -> bool:
     try:
-        return ipaddress.ip_address(host).is_private
+        ip = ipaddress.ip_address(host)
+        return ip.is_private and not ip.is_unspecified
     except ValueError:
-        return host in ("localhost", "127.0.0.1", "::1")
+        return host in ("localhost",)
 
 
 def _is_valid_outbound_for_xray(out_obj: dict) -> Optional[str]:
+    vnext = (out_obj.get("settings", {}).get("vnext") or [{}])[0]
+    srv = (out_obj.get("settings", {}).get("servers") or [{}])[0]
+    addr = str(vnext.get("address") or srv.get("address") or "").strip()
+    if addr in ("", "0.0.0.0", "::"):
+        return f"Invalid placeholder server address: {addr!r}"
     if out_obj.get("protocol") == "vless":
         sec = (out_obj.get("streamSettings", {}).get("security") or "none").lower()
-        vnext = (out_obj.get("settings", {}).get("vnext") or [{}])[0]
-        addr = str(vnext.get("address", ""))
         users = vnext.get("users") or [{}]
         enc = (users[0].get("encryption") or "none").lower()
         if sec in ("", "none") and enc in ("", "none") and not _is_private_host(addr):
