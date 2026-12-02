@@ -25,7 +25,7 @@ rm -rf "$HOME/kiangate-client/repo"
 git clone --depth 1 https://github.com/Black-Moon-Grp/KianGate.git "$HOME/kiangate-client/repo"
 pip install --no-cache-dir fastapi uvicorn httpx[socks] pydantic
 
-echo "[4/4] Creating 'kiangate' launcher command..."
+echo "[4/4] Creating 'kiangate' and 'kiangate-stop' commands..."
 cat <<'EOF' > "$PREFIX/bin/kiangate"
 #!/data/data/com.termux/files/usr/bin/bash
 export XRAY_BIN="$PREFIX/bin/xray"
@@ -35,9 +35,19 @@ exec python -m client.kiangate_client
 EOF
 chmod +x "$PREFIX/bin/kiangate"
 
+cat <<'EOF' > "$PREFIX/bin/kiangate-stop"
+#!/data/data/com.termux/files/usr/bin/bash
+curl -s -X POST http://127.0.0.1:9090/api/stop-service >/dev/null 2>&1 || true
+pkill -f "client.kiangate_client" >/dev/null 2>&1 || true
+pkill -f "$PREFIX/bin/xray" >/dev/null 2>&1 || true
+echo "KianGate Mobile Client stopped."
+EOF
+chmod +x "$PREFIX/bin/kiangate-stop"
+
 echo "=========================================================="
 echo " KianGate Mobile Client Installed!"
-echo " 1. Run: kiangate"
-echo " 2. Open browser: http://127.0.0.1:9090"
-echo " 3. Set Android Proxy / SocksDroid to: 127.0.0.1:10808"
+echo " Start: kiangate"
+echo " Stop:  kiangate-stop"
+echo " UI:    http://127.0.0.1:9090"
+echo " Proxy: SOCKS5 127.0.0.1:10818 | HTTP 127.0.0.1:10819"
 echo "=========================================================="

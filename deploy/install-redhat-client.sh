@@ -67,8 +67,17 @@ systemctl daemon-reload
 systemctl enable kiangate-client.service
 systemctl restart kiangate-client.service
 
+cat <<'EOF' >/usr/local/bin/kiangate-stop
+#!/usr/bin/env bash
+curl -s -X POST http://127.0.0.1:9090/api/stop-service >/dev/null 2>&1 || true
+systemctl stop kiangate-client.service >/dev/null 2>&1 || true
+echo "KianGate Client stopped."
+EOF
+chmod +x /usr/local/bin/kiangate-stop
+
 echo "=========================================================="
 echo " KianGate RedHat Client Installed!"
 echo " Client UI: http://127.0.0.1:9090"
+echo " Stop CLI:  sudo kiangate-stop"
 echo " Local SOCKS5: 127.0.0.1:10818 | HTTP: 127.0.0.1:10819"
 echo "=========================================================="

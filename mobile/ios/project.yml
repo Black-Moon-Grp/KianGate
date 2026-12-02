@@ -1,0 +1,25 @@
+name: KianGate
+options:
+  bundleIdPrefix: com.kiangate
+targets:
+  KianGate:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: KianGate
+    entitlements:
+      path: KianGate/KianGate.entitlements
+    dependencies:
+      - target: PacketTunnel
+  PacketTunnel:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: PacketTunnel
+    entitlements:
+      path: PacketTunnel/PacketTunnel.entitlements
+    settings:
+      base:
+        INFOPLIST_FILE: PacketTunnel/Info.plist
