@@ -80,19 +80,24 @@
                 class="px-3 py-1.5 rounded-lg text-xs font-medium">
           Shell via Proxy
         </button>
-        <template x-if="status.is_windows">
+        <template x-if="status.is_windows || status.is_macos">
           <button @click="setSystemProxy(!status.system_proxy_enabled)"
                   :class="status.system_proxy_enabled ? 'bg-cyan-600 text-white' : 'bg-slate-800 text-slate-300'"
                   class="px-3 py-1.5 rounded-lg text-xs font-medium ml-2"
-                  x-text="status.system_proxy_enabled ? 'Windows Browser Proxy: ON' : 'Enable Windows Browser Proxy'"></button>
+                  x-text="status.system_proxy_enabled ? 'System Browser Proxy: ON' : 'Enable System Browser Proxy'"></button>
         </template>
+        <button @click="setLanShare(!status.lan_share)"
+                :class="status.lan_share ? 'bg-teal-600 text-white' : 'bg-slate-800 text-slate-300'"
+                class="px-3 py-1.5 rounded-lg text-xs font-medium ml-1"
+                x-text="status.lan_share ? 'iOS / LAN Share: ON' : 'Share for iOS / LAN'"></button>
       </div>
     </div>
 
     <!-- Browser & Shell Routing Guide -->
     <div x-show="status.connected" class="bg-slate-900/70 border border-slate-800 rounded-xl p-4 text-xs text-slate-300 space-y-2">
-      <div class="font-semibold text-white">How to Route Browser &amp; Shell Traffic:</div>
-      <div>&bull; <strong>Browser (Windows):</strong> Click <em>Enable Windows Browser Proxy</em> above (or set HTTP Proxy <span class="font-mono text-cyan-300" x-text="status.http_proxy"></span> / SOCKS5 <span class="font-mono text-cyan-300" x-text="status.socks_proxy"></span>).</div>
+      <div class="font-semibold text-white">How to Route Browser, Mobile &amp; Shell Traffic:</div>
+      <div>&bull; <strong>Browser (Windows/macOS):</strong> Click <em>Enable System Browser Proxy</em> above (or set HTTP Proxy <span class="font-mono text-cyan-300" x-text="status.http_proxy"></span> / SOCKS5 <span class="font-mono text-cyan-300" x-text="status.socks_proxy"></span>).</div>
+      <div>&bull; <strong>iOS / iPadOS (Wi-Fi Auto-Proxy):</strong> Enable <em>Share for iOS / LAN</em> above, then on iPhone Wi-Fi &rarr; Configure Proxy &rarr; Automatic &rarr; URL: <code class="px-1.5 py-0.5 bg-slate-950 rounded text-cyan-300" x-text="window.location.origin + '/ios.pac'"></code></div>
       <div>&bull; <strong>Shell (Linux/macOS):</strong> Run <code class="px-1.5 py-0.5 bg-slate-950 rounded text-emerald-300">source ~/.kiangate_shell_env</code></div>
       <div>&bull; <strong>Shell (PowerShell):</strong> <code class="px-1.5 py-0.5 bg-slate-950 rounded text-emerald-300">$env:HTTP_PROXY="http://127.0.0.1:10819"; $env:HTTPS_PROXY="http://127.0.0.1:10819"; $env:ALL_PROXY="socks5h://127.0.0.1:10818"</code></div>
     </div>
@@ -194,7 +199,7 @@
         testDone: 0,
         testTotal: 0,
         _testPoller: null,
-        status: { connected: false, active_exit_id: null, active_exit_name: '', routing_mode: 'smart', shell_proxy_enabled: false, system_proxy_enabled: false, is_windows: false, socks_proxy: '', http_proxy: '' },
+        status: { connected: false, active_exit_id: null, active_exit_name: '', routing_mode: 'smart', shell_proxy_enabled: false, system_proxy_enabled: false, lan_share: false, is_windows: false, is_macos: false, socks_proxy: '', http_proxy: '' },
 
         filteredExits() {
           const q = (this.exitSearch || '').trim().toLowerCase();
@@ -314,6 +319,14 @@
 
         async setSystemProxy(enabled) {
           await fetch('/api/system-proxy', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled }),
+          });
+          await this.loadStatus();
+        },
+
+        async setLanShare(enabled) {
+          await fetch('/api/lan-share', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ enabled }),
           });

@@ -9,8 +9,8 @@ import time
 from typing import Any, Optional
 import uuid as uuid_lib
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, PlainTextResponse
 import httpx
 from pydantic import BaseModel
 import uvicorn
@@ -51,26 +51,46 @@ class RoutingModeRequest(BaseModel):
     mode: str  # "smart" | "direct_all"
 
 
-def _set_windows_system_proxy(enable: bool) -> bool:
-    if os.name != "nt":
-        return False
-    try:
-        import winreg
-        key_path = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
-            winreg.SetValueEx(key, "ProxyEnable", 0, winreg.REG_DWORD, 1 if enable else 0)
-            if enable:
-                winreg.SetValueEx(key, "ProxyServer", 0, winreg.REG_SZ, f"127.0.0.1:{LOCAL_HTTP_PORT}")
-                winreg.SetValueEx(
-                    key,
-                    "ProxyOverride",
-                    0,
-                    winreg.REG_SZ,
-                    "localhost;127.*;10.*;172.16.*;192.168.*;*.ir;<local>",
-                )
-        return True
-    except Exception:
-        return False
+def _set_system_proxy(enable: bool) -> bool:
+    if os.name == "nt":
+        try:
+            import winreg
+            key_path = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
+                winreg.SetValueEx(key, "ProxyEnable", 0, winreg.REG_DWORD, 1 if enable else 0)
+                if enable:
+                    winreg.SetValueEx(key, "ProxyServer", 0, winreg.REG_SZ, f"127.0.0.1:{LOCAL_HTTP_PORT}")
+                    winreg.SetValueEx(
+                        key,
+                        "ProxyOverride",
+                        0,
+                        winreg.REG_SZ,
+                        "localhost;127.*;10.*;172.16.*;192.168.*;*.ir;<local>",
+                    )
+            return True
+        except Exception:
+            return False
+    if os.uname().sysname == "Darwin":
+        import subprocess
+        try:
+            services = subprocess.check_output(["networksetup", "-listallnetworkservices"], text=True).splitlines()[1:]
+            for svc in services:
+                svc = svc.strip().lstrip("*")
+                if not svc:
+                    continue
+                if enable:
+                    subprocess.run(["networksetup", "-setwebproxy", svc, "127.0.0.1", str(LOCAL_HTTP_PORT)], check=False)
+                    subprocess.run(["networksetup", "-setsecurewebproxy", svc, "127.0.0.1", str(LOCAL_HTTP_PORT)], check=False)
+                    subprocess.run(["networksetup", "-setsocksfirewallproxy", svc, "127.0.0.1", str(LOCAL_SOCKS_PORT)], check=False)
+                    subprocess.run(["networksetup", "-setproxybypassdomains", svc, "localhost", "127.0.0.1", "*.ir"], check=False)
+                else:
+                    subprocess.run(["networksetup", "-setwebproxystate", svc, "off"], check=False)
+                    subprocess.run(["networksetup", "-setsecurewebproxystate", svc, "off"], check=False)
+                    subprocess.run(["networksetup", "-setsocksfirewallproxystate", svc, "off"], check=False)
+            return True
+        except Exception:
+            return False
+    return False
 
 
 class ShellProxyRequest(BaseModel):
@@ -78,6 +98,10 @@ class ShellProxyRequest(BaseModel):
 
 
 class SystemProxyRequest(BaseModel):
+    enabled: bool
+
+
+class LanShareRequest(BaseModel):
     enabled: bool
 
 
@@ -97,6 +121,7 @@ class ClientRunner:
         self.routing_mode: str = "smart"  # "smart" (Iran direct, foreign proxy) | "direct_all" (bypass all)
         self.shell_proxy_enabled: bool = False
         self.system_proxy_enabled: bool = False
+        self.lan_share: bool = False
         self.tls_enabled: bool = False
         self.tls_cert_sha256: str = ""
         self.portal_data: Optional[dict[str, Any]] = None
@@ -120,6 +145,7 @@ class ClientRunner:
             self.session_id = data.get("session_id", "")
             self.routing_mode = data.get("routing_mode", "smart")
             self.shell_proxy_enabled = bool(data.get("shell_proxy_enabled", False))
+            self.lan_share = bool(data.get("lan_share", False))
             self.tls_enabled = bool(data.get("tls_enabled", False))
             self.tls_cert_sha256 = data.get("tls_cert_sha256", "")
             self.active_exit_id = data.get("active_exit_id")
@@ -140,6 +166,7 @@ class ClientRunner:
                     "session_id": self.session_id,
                     "routing_mode": self.routing_mode,
                     "shell_proxy_enabled": self.shell_proxy_enabled,
+                    "lan_share": self.lan_share,
                     "tls_enabled": self.tls_enabled,
                     "tls_cert_sha256": self.tls_cert_sha256,
                     "active_exit_id": self.active_exit_id,
@@ -169,7 +196,7 @@ class ClientRunner:
         self.active_exit_id = None
         self.active_exit_name = None
         if self.system_proxy_enabled:
-            _set_windows_system_proxy(False)
+            _set_system_proxy(False)
             self.system_proxy_enabled = False
         if notify_server and self.server_url and self.client_token and self.session_id:
             try:
@@ -219,12 +246,13 @@ class ClientRunner:
         ]
         bypass_domains = ["geosite:category-ir", "domain:.ir"] if geosite_exists else ["domain:.ir"]
 
+        listen_addr = "0.0.0.0" if self.lan_share else "127.0.0.1"
         cfg = {
             "log": {"loglevel": "warning"},
             "inbounds": [
                 {
                     "tag": "socks-in",
-                    "listen": "127.0.0.1",
+                    "listen": listen_addr,
                     "port": LOCAL_SOCKS_PORT,
                     "protocol": "socks",
                     "settings": {"auth": "noauth", "udp": True},
@@ -232,7 +260,7 @@ class ClientRunner:
                 },
                 {
                     "tag": "http-in",
-                    "listen": "127.0.0.1",
+                    "listen": listen_addr,
                     "port": LOCAL_HTTP_PORT,
                     "protocol": "http",
                     "sniffing": {"enabled": True, "destOverride": ["http", "tls", "quic"]},
@@ -438,7 +466,9 @@ async def get_saved_state():
             "routing_mode": runner.routing_mode,
             "shell_proxy_enabled": runner.shell_proxy_enabled,
             "system_proxy_enabled": runner.system_proxy_enabled,
+            "lan_share": runner.lan_share,
             "is_windows": os.name == "nt",
+            "is_macos": (os.name != "nt" and os.uname().sysname == "Darwin"),
             "socks_proxy": f"127.0.0.1:{LOCAL_SOCKS_PORT}",
             "http_proxy": f"127.0.0.1:{LOCAL_HTTP_PORT}",
         },
@@ -454,7 +484,9 @@ async def status():
         "routing_mode": runner.routing_mode,
         "shell_proxy_enabled": runner.shell_proxy_enabled,
         "system_proxy_enabled": runner.system_proxy_enabled,
+        "lan_share": runner.lan_share,
         "is_windows": os.name == "nt",
+        "is_macos": (os.name != "nt" and os.uname().sysname == "Darwin"),
         "socks_proxy": f"127.0.0.1:{LOCAL_SOCKS_PORT}",
         "http_proxy": f"127.0.0.1:{LOCAL_HTTP_PORT}",
     }
@@ -497,12 +529,40 @@ async def set_shell_proxy(payload: ShellProxyRequest):
 
 @app.post("/api/system-proxy")
 async def set_system_proxy(payload: SystemProxyRequest):
-    ok = _set_windows_system_proxy(payload.enabled)
-    if not ok and os.name == "nt":
-        raise HTTPException(status_code=500, detail="Failed to update Windows Internet Settings")
-    runner.system_proxy_enabled = payload.enabled if os.name == "nt" else False
+    ok = _set_system_proxy(payload.enabled)
+    if not ok and (os.name == "nt" or (os.name != "nt" and os.uname().sysname == "Darwin")):
+        raise HTTPException(status_code=500, detail="Failed to update system proxy settings")
+    runner.system_proxy_enabled = payload.enabled
     runner.save_state()
     return {"system_proxy_enabled": runner.system_proxy_enabled}
+
+
+@app.post("/api/lan-share")
+async def set_lan_share(payload: LanShareRequest):
+    runner.lan_share = payload.enabled
+    runner.save_state()
+    if runner.is_connected and runner.active_exit_id:
+        await runner.connect_by_id(runner.active_exit_id)
+    return {"lan_share": runner.lan_share}
+
+
+@app.get("/ios.pac")
+async def ios_pac_file(request: Request):
+    """Proxy Auto-Config (PAC) for iOS / iPadOS Wi-Fi Automatic Proxy with Iran bypass."""
+    host = request.url.hostname or "127.0.0.1"
+    pac = f"""function FindProxyForURL(url, host) {{
+  if (isPlainHostName(host) ||
+      shExpMatch(host, "*.ir") ||
+      isInNet(dnsResolve(host), "10.0.0.0", "255.0.0.0") ||
+      isInNet(dnsResolve(host), "172.16.0.0", "255.240.0.0") ||
+      isInNet(dnsResolve(host), "192.168.0.0", "255.255.0.0") ||
+      isInNet(dnsResolve(host), "127.0.0.0", "255.0.0.0")) {{
+    return "DIRECT";
+  }}
+  return "PROXY {host}:{LOCAL_HTTP_PORT}; SOCKS5 {host}:{LOCAL_SOCKS_PORT}; DIRECT";
+}}
+"""
+    return PlainTextResponse(content=pac, media_type="application/x-ns-proxy-autoconfig")
 
 
 @app.post("/api/stop-service")
