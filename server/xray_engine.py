@@ -26,12 +26,12 @@ def _is_private_host(host: str) -> bool:
 
 def _is_valid_outbound_for_xray(out_obj: dict) -> Optional[str]:
     if out_obj.get("protocol") == "vless":
-        sec = out_obj.get("streamSettings", {}).get("security", "none")
+        sec = (out_obj.get("streamSettings", {}).get("security") or "none").lower()
         vnext = (out_obj.get("settings", {}).get("vnext") or [{}])[0]
         addr = str(vnext.get("address", ""))
         users = vnext.get("users") or [{}]
-        enc = users[0].get("encryption", "none")
-        if sec == "none" and enc == "none" and not _is_private_host(addr):
+        enc = (users[0].get("encryption") or "none").lower()
+        if sec in ("", "none") and enc in ("", "none") and not _is_private_host(addr):
             return "VLESS without TLS/encryption to public IP is rejected by Xray"
     return None
 
@@ -184,15 +184,17 @@ class KianGateXrayEngine:
             await self.stop()
             env = os.environ.copy()
             env["XRAY_LOCATION_ASSET"] = settings.XRAY_ASSETS_DIR
-            self._proc = await asyncio.create_subprocess_exec(
-                settings.XRAY_BIN, "run", "-c", str(settings.xray_config_path),
+
+            # Validate full config with `xray run -test` so large configs never fail silently after 0.4s
+            test_proc = await asyncio.create_subprocess_exec(
+                settings.XRAY_BIN, "run", "-test", "-c", str(settings.xray_config_path),
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.PIPE,
                 env=env,
             )
-            await asyncio.sleep(0.4)
-            if self._proc.returncode is not None and self._proc.stderr:
-                err = (await self._proc.stderr.read()).decode("utf-8", errors="replace")
+            _, test_err_b = await test_proc.communicate()
+            if test_proc.returncode != 0:
+                err = test_err_b.decode("utf-8", errors="replace")
                 m = re.search(r"failed to build outbound config with tag exit-(\d+)", err)
                 if m:
                     bad_id = int(m.group(1))
@@ -204,15 +206,25 @@ class KianGateXrayEngine:
                             row.is_alive = False
                             row.last_error = err.strip()[:240]
                             await db.commit()
-                    # Release lock and retry without the bad exit
                 else:
+                    logger.error("Xray config test failed: %s", err)
+                    raise RuntimeError(f"Xray config test failed: {err[:300]}")
+            else:
+                self._proc = await asyncio.create_subprocess_exec(
+                    settings.XRAY_BIN, "run", "-c", str(settings.xray_config_path),
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.PIPE,
+                    env=env,
+                )
+                await asyncio.sleep(0.5)
+                if self._proc.returncode is not None and self._proc.stderr:
+                    err = (await self._proc.stderr.read()).decode("utf-8", errors="replace")
                     logger.error("Xray failed to start: %s", err)
                     raise RuntimeError(f"Xray failed to start: {err[:300]}")
-            else:
                 logger.info("KianGate Xray running with %d exit(s)", len(inbound_tags))
                 return
 
-        # Retry outside lock if a single bad outbound was pruned
+        # Retry outside lock if a bad outbound was pruned
         await self.build_and_reload()
 
     async def stop(self) -> None:
